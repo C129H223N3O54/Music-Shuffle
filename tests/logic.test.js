@@ -203,6 +203,31 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
       posts.join(' ') === '/me/playlists /playlists/PL1/items /playlists/PL1/items', posts.join(' '));
   }
 
+  // L19 — Playlist für unterwegs: Inhalt ersetzen (PUT + POST in 100er-Blöcken), Details, Bibliothek;
+  //        200 ohne Inhalt (PUT /playlists/{id}, PUT /me/library) darf nicht als Fehler enden
+  {
+    const empty200 = () => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } });
+    const { api, calls } = makeApi([
+      [/\/playlists\/PL1\/items$/, () => resp(200, { snapshot_id: 's' })],
+      [/\/playlists\/PL1$/, empty200],
+      [/\/me\/library\?/, empty200],
+    ]);
+    const uris = Array.from({ length: 250 }, (_, i) => 'spotify:track:' + i);
+    let err = null;
+    try {
+      await api.replacePlaylistItems('PL1', uris);
+      await api.updatePlaylistDetails('PL1', { name: 'Music Shuffle – Metal', description: 'd' });
+      await api.savePlaylistToLibrary('PL1');
+    } catch (e) { err = e; }
+    const seq = calls.map(c => `${c.method} ${decodeURIComponent(c.url.replace('https://api.spotify.com/v1', ''))}`);
+    const sizes = calls.filter(c => c.url.endsWith('/items')).map(c => JSON.parse(c.body).uris.length).join('/');
+    const bad = await api.replacePlaylistItems('../me', uris).catch(e => e.status);
+    check('L19 Playlist ersetzen: PUT items (100) + POST (100, 50), Details per PUT, Bibliothek per PUT /me/library',
+      !err && seq.join(' | ') === 'PUT /playlists/PL1/items | POST /playlists/PL1/items | POST /playlists/PL1/items | PUT /playlists/PL1 | PUT /me/library?uris=spotify:playlist:PL1'
+        && sizes === '100/100/50' && bad === 400,
+      `${err ? 'Fehler: ' + err.message + ' — ' : ''}${seq.join(' | ')} — Blöcke ${sizes}, manipulierte ID → ${bad}`);
+  }
+
   // L11 — Login fragt die Playlist-Berechtigungen an
   {
     const { api, win } = makeApi([], { loggedIn: false });

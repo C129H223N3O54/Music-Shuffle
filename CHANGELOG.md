@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.8.0] — 2026-12-04 — Playlist to Go
+
+### Added
+- **Playlist to go** — new entry in the list menu (⋮). Builds a Spotify playlist of **250 songs** from the active list with the same logic as the shuffle button and the queue (`chooseSource()` + `fetchTrackFor()`): Smart Shuffle or Round Robin, favorites, artist repeat limit, list filters, blacklist, "only new songs", auto-skip. Every song (including single/album versions) appears at most once; when the list has fewer songs, the playlist ends there. Progress bar, cancel, "Open in Spotify" link. Meant to be played in order (Spotify shuffle off).
+- **One playlist per list** — the playlist ID is stored in the list (`playlistId`, synced). Next time the content is replaced (`PUT /playlists/{id}/items` + `POST` in blocks of 100), name and description are updated (`PUT /playlists/{id}`) and the playlist is put back into the library (`PUT /me/library` — a playlist "deleted" in Spotify is only unfollowed). If it is gone (404/403), a new one is created and linked. No new login or scope needed.
+- `js/playlist.js` (new module), `SpotifyAPI.replacePlaylistItems()`, `updatePlaylistDetails()`, `savePlaylistToLibrary()`.
+
+### Changed
+- `chooseSource()`, `fetchTrackFor()` and `pickSmartArtist()` accept an optional context (own song lock copy, own history, own Round Robin order, simulated play times). Without it they behave exactly as before. The playlist works on a copy — queue, history, song lock, Round Robin state and stats of the app stay untouched.
+- `_fetch()`: `200` without body (`PUT /playlists/{id}`, `PUT /me/library`) no longer throws.
+- Duplicated or imported lists with a colliding ID do not share the playlist.
+
+### Tests
+- `L19` (replace items in blocks of 100, details, library, empty 200), `P1`–`P4` (fairness of the playlist with Smart Shuffle and Round Robin, starts at the real song lock, small lists end, app state unchanged), `U24`–`U26` (dialog: create, update, linked playlist gone → new one, `playlistId` is sent to the sync server).
+
+---
+
 ## [1.7.0] — 2026-11-08 — Updates via git pull
 
 New deployment: the Synology pulls the repo and rebuilds the Docker container — no more uploading files. Step-by-step guide (German): [DEPLOY.md](DEPLOY.md).

@@ -3,7 +3,7 @@
 Self-hosted Spotify-PWA (Vanilla JS, kein Build-Schritt) von JEM. Antworten auf Deutsch, knapp.
 
 ## Aufbau
-- `index.html` lädt der Reihe nach: `i18n.js`, Spotify-SDK, `config.js`, `spotify-api.js`, `js/core.js`, `js/sync.js`, `js/player.js`, `js/shuffle.js`, `js/lists.js`, `js/ui.js`, `js/changelog.js`, `app.js` (Einstieg).
+- `index.html` lädt der Reihe nach: `i18n.js`, Spotify-SDK, `config.js`, `spotify-api.js`, `js/core.js`, `js/sync.js`, `js/player.js`, `js/shuffle.js`, `js/lists.js`, `js/playlist.js`, `js/ui.js`, `js/changelog.js`, `app.js` (Einstieg).
 - Klassische Skripte: Top-Level-Funktionen/-Konstanten sind dateiübergreifend global. Keine doppelten `const`-Namen.
 - `sync-server/sync-server.js` = Node-Server: Sync-API (`/api/*`) **und** Auslieferung der Web-App (`/music-shuffle/`, `config.js` aus `data/`). Ein Container `music-shuffle` (`Dockerfile`, `docker-compose.yml`), Port `127.0.0.1:3001`.
 - Laufzeitdaten + Konfiguration (`*.json`, `config.js`, `.env`) liegen in `data/` (Volume, `.gitignore`) — nie ins Repo.

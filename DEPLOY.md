@@ -26,7 +26,7 @@ Alles, was die Installation ausmacht, liegt in `/volume1/docker/music-shuffle/da
 
 | Datei | Inhalt |
 |---|---|
-| `lists.json` | Deine Listen (Künstler, Alben, Genres, Filter) |
+| `lists.json` | Deine Listen (Künstler, Alben, Genres, Filter, verknüpfte Playlist) |
 | `stats.json` | Statistik (gespielte Titel, Shuffles) |
 | `blacklist.json` | Blacklist |
 | `track-history.json` | Gesperrte Titel pro Künstler („Keine Track-Wiederholungen“) |

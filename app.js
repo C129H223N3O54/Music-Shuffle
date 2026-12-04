@@ -248,6 +248,9 @@ function bindAllEvents() {
   // Duplicate / Merge / Export / Import
   document.getElementById('duplicate-list-btn')?.addEventListener('click', () => { closeSheet(); duplicateActiveList(); });
   document.getElementById('merge-list-btn')?.addEventListener('click', () => { closeSheet(); showMergeModal(); });
+  document.getElementById('list-playlist-btn')?.addEventListener('click', () => { closeSheet(); openListPlaylistDialog(); });
+  document.getElementById('lp-start')?.addEventListener('click', runListPlaylist);
+  document.getElementById('lp-cancel')?.addEventListener('click', closeListPlaylistDialog);
   document.getElementById('export-lists-btn').addEventListener('click', () => { closeSheet(); exportLists(); });
   document.getElementById('import-lists-btn').addEventListener('click', () => { closeSheet(); document.getElementById('import-file-input').click(); });
   document.getElementById('import-file-input').addEventListener('change', e => { const f = e.target.files?.[0]; if (f) importLists(f); e.target.value = ''; });

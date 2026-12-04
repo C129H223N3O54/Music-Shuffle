@@ -1,6 +1,7 @@
 // Fairness-Test: die echte App im Headless-Chromium, Spotify gemockt, 10 Artists mit
 // 12–200 Songs. Ablauf wie in echt (Weiter → Queue/Shuffle → SDK meldet Titel → Verlauf).
-// Prüft: Artist-Wiederholung, Song-Sperre, Gleichverteilung über Artists und Songs.
+// Prüft: Artist-Wiederholung, Song-Sperre, Gleichverteilung über Artists und Songs —
+// für den Live-Shuffle und für die „Playlist für unterwegs" (P1–P4).
 // Start: node tests/fairness.test.js   (optional: CHROMIUM_PATH=…, STEPS=1200)
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path');
@@ -48,7 +49,7 @@ connect(){setTimeout(()=>(this.l.ready||[]).forEach(c=>c({device_id:'DEV1'})),20
 pause(){return Promise.resolve()}resume(){return Promise.resolve()}setVolume(){return Promise.resolve()}getCurrentState(){return Promise.resolve(null)}}};
 window.__emit=s=>(window.__p.l.player_state_changed||[]).forEach(c=>c(s));`;
 
-async function simulate(browser, { smart, albums = [] }) {
+async function openApp(browser, albums = []) {
   const ctx = await browser.newContext({ serviceWorkers: 'block' });
   const page = await ctx.newPage();
   await page.route('https://sdk.scdn.co/**', r => r.fulfill({ contentType: 'application/javascript', body: FAKE_SDK }));
@@ -78,7 +79,11 @@ async function simulate(browser, { smart, albums = [] }) {
   }, [SIZES.map((_, i) => ({ id: 'A' + i, name: 'Artist ' + i, images: [], genres: [] })), albums, LIMIT]);
   await page.goto(`${ORIGIN}/music-shuffle/`);
   await page.waitForFunction(() => typeof State !== 'undefined' && State.activeDeviceId, null, { timeout: 15000 });
+  return { ctx, page };
+}
 
+async function simulate(browser, { smart, albums = [] }) {
+  const { ctx, page } = await openApp(browser, albums);
   const seq = await page.evaluate(async ({ steps, smart }) => {
     State.smartShuffle = smart; State.roundRobin = false;
     // Wartezeiten der App verkürzen; die fillQueue-Timer übernimmt die Simulation
@@ -134,6 +139,59 @@ function analyze(seq) {
   check(`F Liste mit Alben: Album-Einträge halten Artist-Wiederholung und Song-Sperre ein`,
     r.repeat === 0 && r.early <= STEPS * 0.02,
     `${STEPS} Titel — Wiederholungen: ${r.repeat}, kleinster Abstand: ${r.minGap}, Song zu früh doppelt: ${r.early} (Album ausgeschöpft), Anteile ${r.shares}`);
+
+  // ── Playlist für unterwegs (v1.8.0): 250 Songs mit derselben Logik, ohne den App-Zustand zu ändern ──
+  {
+    const { ctx, page } = await openApp(browser);
+    const PRE = Array.from({ length: 40 }, (_, i) => 'A3T' + i); // A3: 40 von 45 Songs in der App schon gespielt
+    const out = await page.evaluate(async (pre) => {
+      const snap = () => JSON.stringify({ lock: State.artistTrackHistory, q: State.queue.map(t => t.id), h: State.history.map(t => t.id),
+        plays: State.stats.plays.length, rr: [State._rrIndex, State._rrQueue.length], log: State.shuffleLog.length });
+      const run = async list => (await buildListPlaylistTracks(list || getActiveList()))
+        .map(t => ({ a: t.artistId, n: t.name.replace(' - Radio Edit', ''), uri: t.uri }));
+      State.roundRobin = false; State.smartShuffle = true;
+      State.artistTrackHistory = { A3: [...pre] };
+      const before = snap();
+      const smart = await run();
+      const unchanged = snap() === before;
+      State.roundRobin = true;
+      const rr = await run();
+      State.roundRobin = false;
+      const l = getActiveList();
+      const small = await run({ ...l, artists: l.artists.slice(0, 1) });
+      return { smart, rr, small, unchanged, unchangedAll: snap() === before };
+    }, PRE);
+    await ctx.close();
+
+    const stat = seq => {
+      const cnt = {}, last = {}; let repeat = 0;
+      seq.forEach((s, i) => { cnt[s.a] = (cnt[s.a] || 0) + 1; if (last[s.a] !== undefined && i - last[s.a] <= LIMIT) repeat++; last[s.a] = i; });
+      return { cnt, repeat, unique: new Set(seq.map(s => s.a + '|' + s.n)).size, uris: seq.every(s => /^spotify:track:/.test(s.uri)) };
+    };
+    const big = ['A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9']; // ≥ 45 Songs — werden in 250 Titeln nie ausgeschöpft
+    const CHI2_99_6 = 16.81;
+
+    const s = stat(out.smart), mean = big.reduce((x, a) => x + s.cnt[a], 0) / big.length;
+    const chi2 = big.reduce((x, a) => x + (s.cnt[a] - mean) ** 2 / mean, 0);
+    // Erste 6 A3-Titel müssen alle 5 offenen Songs (40–44) enthalten. Platz 6, weil die Single-Version
+    // von Song 0 bei kaltem Cache durchrutschen kann, solange das Album mit der gesperrten Albumversion
+    // noch nicht geladen ist (bekannte Grenze der Song-Erkennung, gilt genauso für den Live-Shuffle).
+    const firstA3 = out.smart.filter(t => t.a === 'A3').slice(0, 6).map(t => +t.n.split(' ').pop());
+    check('P1 Playlist (Smart Shuffle): 250 Songs, keiner doppelt, Artist-Abstand eingehalten, gleich verteilt, App-Zustand unverändert',
+      out.smart.length === 250 && s.unique === 250 && s.uris && s.repeat === 0 && s.cnt.A0 === 12 && chi2 < CHI2_99_6 && out.unchanged,
+      `${out.smart.length} Titel, eindeutig ${s.unique}, Wiederholungen ${s.repeat}, A0 (12 Songs) ${s.cnt.A0}×, χ² große Artists ${chi2.toFixed(1)} (<${CHI2_99_6}), Anteile ${Object.keys(s.cnt).sort().map(a => s.cnt[a]).join('/')}, State unverändert ${out.unchanged}`);
+    check('P2 Playlist startet bei der echten Song-Sperre: zuerst die in der App noch offenen Songs',
+      [40, 41, 42, 43, 44].every(n => firstA3.includes(n)), `erste A3-Songs: ${firstA3.join(', ')} (offen: 40–44)`);
+
+    const r = stat(out.rr), rest = ['A2', ...big].map(a => r.cnt[a]);
+    check('P3 Playlist (Round Robin): erschöpfte Artists fallen raus, die übrigen kommen reihum gleich oft',
+      out.rr.length === 250 && r.unique === 250 && r.cnt.A0 === 12 && r.cnt.A1 === 20 && Math.max(...rest) - Math.min(...rest) <= 1,
+      `A0 ${r.cnt.A0}× (12 Songs), A1 ${r.cnt.A1}× (20 Songs), übrige ${rest.join('/')}`);
+
+    const sm = stat(out.small);
+    check('P4 Kleine Liste: Playlist endet, wenn jeder Song einmal drin ist (kein Endlos-Lauf), Zustand bleibt unverändert',
+      out.small.length === 12 && sm.unique === 12 && out.unchangedAll, `${out.small.length} Titel aus 12 Songs, eindeutig ${sm.unique}, State unverändert ${out.unchangedAll}`);
+  }
 
   await browser.close(); web.close();
   process.exit(report('Fairness (Chromium)') ? 1 : 0);

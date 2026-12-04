@@ -131,6 +131,7 @@
             <button id="rename-list-btn" class="list-dropdown-item" data-i18n="list_rename">✏️ Umbenennen</button>
             <button id="duplicate-list-btn" class="list-dropdown-item" data-i18n="list_duplicate">📋 Duplizieren</button>
             <button id="merge-list-btn" class="list-dropdown-item" data-i18n="list_merge">🔀 Liste einmischen</button>
+            <button id="list-playlist-btn" class="list-dropdown-item" data-i18n="list_playlist">🎵 Playlist für unterwegs</button>
             <button id="export-lists-btn" class="list-dropdown-item" data-i18n="list_export">📤 Exportieren</button>
             <button id="import-lists-btn" class="list-dropdown-item" data-i18n="list_import">📥 Importieren</button>
             <hr style="border:none;border-top:1px solid var(--border);margin:4px 2px"/>
@@ -628,6 +629,25 @@
     </div>
   </div>
 
+  <!-- Playlist für unterwegs (v1.8.0) -->
+  <div id="modal-list-playlist" class="modal-overlay hidden">
+    <div class="modal">
+      <h3 data-i18n="lp_title">🎵 Playlist für unterwegs</h3>
+      <p class="modal-text lp-text" id="lp-text"></p>
+      <p class="modal-text lp-text" id="lp-target"></p>
+      <p class="modal-sub" data-i18n="lp_hint_order">Unterwegs in Reihenfolge abspielen (Spotify-Shuffle aus) — dann bleibt der faire Mix erhalten.</p>
+      <div id="lp-progress" class="lp-progress hidden">
+        <div class="lp-bar"><div class="lp-bar-fill" id="lp-bar-fill"></div></div>
+        <p class="lp-status" id="lp-status" aria-live="polite"></p>
+      </div>
+      <div class="modal-btns">
+        <button class="btn-secondary" id="lp-cancel">Abbrechen</button>
+        <button class="btn-primary" id="lp-start"></button>
+        <a id="lp-open" class="btn-primary lp-open hidden" href="#" target="_blank" rel="noopener" data-i18n="lp_open">In Spotify öffnen ↗</a>
+      </div>
+    </div>
+  </div>
+
 
 
   <!-- Toast -->
@@ -644,6 +664,7 @@
   <script src="js/player.js"></script>
   <script src="js/shuffle.js"></script>
   <script src="js/lists.js"></script>
+  <script src="js/playlist.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/changelog.js"></script>
   <script src="app.js"></script>

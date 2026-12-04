@@ -5,7 +5,7 @@
 'use strict';
 
 // ── VERSION ───────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 
 // ── STATE ─────────────────────────────────────────────────────────────────────
 const State = {
@@ -130,6 +130,8 @@ function normalizeList(l) {
     })),
     genres: (Array.isArray(l.genres) ? l.genres : []).map(g => _str(g, 60)).filter(Boolean),
     filters,
+    // Spotify-Playlist dieser Liste („Playlist für unterwegs", v1.8.0)
+    ...(isSpotifyId(l.playlistId) ? { playlistId: l.playlistId } : {}),
   };
 }
 

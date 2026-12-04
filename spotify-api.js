@@ -184,7 +184,8 @@ const SpotifyAPI = (() => {
     }
     if (res.status === 204 || res.status === 202) return null;
     if (!res.ok) { const d = await res.json().catch(()=>({})); throw _httpError(res.status, `HTTP ${res.status}: ${JSON.stringify(d)}`); }
-    return res.json();
+    // Manche Endpunkte antworten 200 ohne Inhalt (PUT /playlists/{id}, PUT /me/library)
+    return res.json().catch(() => null);
   }
 
   // ── SYNC-SERVER ───────────────────────────────────────
@@ -629,6 +630,25 @@ const SpotifyAPI = (() => {
     return pl;
   }
 
+  // Playlist aus Liste (v1.8.0): eine Playlist pro Liste, Inhalt wird ersetzt.
+  // PUT /playlists/{id}/items ersetzt den Inhalt (max. 100 URIs), der Rest per POST.
+  async function replacePlaylistItems(id, uris) {
+    await _fetch(`/playlists/${_sid(id)}/items`, { method: 'PUT', body: JSON.stringify({ uris: uris.slice(0, 100) }) });
+    for (let i = 100; i < uris.length; i += 100) {
+      await _fetch(`/playlists/${_sid(id)}/items`, { method: 'POST', body: JSON.stringify({ uris: uris.slice(i, i + 100) }) });
+    }
+  }
+
+  async function updatePlaylistDetails(id, { name, description }) {
+    await _fetch(`/playlists/${_sid(id)}`, { method: 'PUT', body: JSON.stringify({ name, description }) });
+  }
+
+  // Playlist in die Bibliothek legen. In Spotify „gelöscht" heißt nur entfolgt —
+  // so taucht sie nach dem Aktualisieren wieder auf (Scope playlist-modify-public).
+  async function savePlaylistToLibrary(id) {
+    await _fetch(`/me/library?${new URLSearchParams({ uris: `spotify:playlist:${_sid(id)}` })}`, { method: 'PUT' });
+  }
+
   // Genre-Shuffle — seit Feb 2026 ist limit bei /search auf max. 10 begrenzt.
   // Die Suche selbst bleibt verfügbar; nur das zu hohe Limit (50/20) warf zuvor
   // den irreführenden 400 "Invalid limit".
@@ -678,6 +698,7 @@ const SpotifyAPI = (() => {
     getDevices, playTrack, setVolume, seek, transferPlayback, setRepeat,
     getRandomTrack, getArtistAlbumsFull, getRandomTrackFromAlbum,
     getAlbumTracks, getArtistTrackStatus, createPlaylist,
+    replacePlaylistItems, updatePlaylistDetails, savePlaylistToLibrary,
     getRandomTrackByGenre, getAvailableGenres,
     setServerCacheUrl, loadServerCache, loadServerTrackCache, syncFetch,
   };

@@ -7,6 +7,23 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '1.8.0',
+    date: '2026-12-04',
+    label: { de: 'Playlist für unterwegs', en: 'Playlist to Go' },
+    added: {
+      de: [
+        'Playlist für unterwegs (Listen-Menü ⋮): macht aus der Liste eine Spotify-Playlist mit 250 Songs — gemischt wie beim Shuffle, mit den aktiven Filtern, der Blacklist, dem Artist-Abstand und Smart Shuffle/Round Robin, jeder Song höchstens einmal',
+        'Eine Playlist pro Liste: beim nächsten Mal wird sie mit einem neuen Mix überschrieben (auch wenn die Liste umbenannt oder die Playlist in Spotify gelöscht wurde)',
+        'Die Song-Sperre der App bleibt unverändert; die Playlist bringt zuerst die Songs, die in der App noch offen sind',
+      ],
+      en: [
+        'Playlist to go (list menu ⋮): turns the list into a Spotify playlist of 250 songs — mixed like the shuffle, with the active filters, the blacklist, the artist spacing and Smart Shuffle/Round Robin, every song at most once',
+        'One playlist per list: next time it is overwritten with a new mix (even if the list was renamed or the playlist was deleted in Spotify)',
+        "The app's song lock stays unchanged; the playlist starts with the songs that are still open in the app",
+      ],
+    },
+  },
+  {
     version: '1.7.0',
     date: '2026-11-08',
     label: { de: 'Updates per git pull', en: 'Updates via git pull' },
