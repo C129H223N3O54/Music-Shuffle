@@ -642,6 +642,7 @@
       </div>
       <div class="modal-btns">
         <button class="btn-secondary" id="lp-cancel">Abbrechen</button>
+        <button class="btn-secondary hidden" id="lp-min" data-i18n="lp_btn_min">Im Hintergrund</button>
         <button class="btn-primary" id="lp-start"></button>
         <a id="lp-open" class="btn-primary lp-open hidden" href="#" target="_blank" rel="noopener" data-i18n="lp_open">In Spotify öffnen ↗</a>
       </div>
@@ -651,7 +652,13 @@
 
 
   <!-- Toast -->
-  <div id="toast-container" class="toast-container"></div>
+  <div id="toast-container" class="toast-container">
+    <!-- Playlist für unterwegs im Hintergrund (v1.8.1) — Klick öffnet den Dialog wieder -->
+    <button id="lp-chip" class="lp-chip hidden" type="button">
+      <span id="lp-chip-text" class="lp-chip-text"></span>
+      <span class="lp-chip-bar"><span id="lp-chip-fill" class="lp-chip-fill"></span></span>
+    </button>
+  </div>
 
   <!-- Spotify SDK -->
   <script src="i18n.js"></script>

@@ -18,11 +18,24 @@ const SpotifyAPI = (() => {
   const AUTH_URL    = 'https://accounts.spotify.com/authorize';
   const TOKEN_URL   = 'https://accounts.spotify.com/api/token';
   const STORAGE_KEY = 'spotify_auth';
-  const CACHE_TTL   = 24 * 60 * 60 * 1000;
+  const CACHE_TTL   = 24 * 60 * 60 * 1000;      // Album-Listen pro Artist (neue Releases)
+  // Songlisten pro Album ändern sich praktisch nie. Mit 24 h war der Cache meist leer —
+  // die Playlist für unterwegs musste fast jedes Album neu laden (→ 429).
+  const TRACK_CACHE_TTL = 30 * CACHE_TTL;
   const MIN_INTERVAL = 1000;
+  const MAX_INTERVAL = 4000;   // nach 429 wird der Abstand bis hierhin gestreckt
+  const RELAX_AFTER  = 120000; // ohne neues 429 danach schrittweise zurück auf MIN_INTERVAL
+  const LONG_BLOCK   = 60000;  // längere Sperren nicht abwarten, sondern sofort melden
+  // Spotify gibt Retry-After im Browser nicht frei (kein Access-Control-Expose-Headers),
+  // die App kennt die Sperrdauer also nicht. Deshalb exponentiell zurückweichen:
+  // 30 s, 60 s, 120 s … (max. 15 min) — nach jeder Sperre nur EINE Testanfrage.
+  const BACKOFF_BASE = 30;     // Sekunden
+  const BACKOFF_MAX  = 900;
 
   let _accessToken = null, _tokenExpiry = 0, _refreshToken = null;
-  let _clientId = null, _redirectUri = null, _lastRequest = 0;
+  let _clientId = null, _redirectUri = null;
+  // Drossel: _nextSlot = frühester Zeitpunkt für die nächste Anfrage, _blockedUntil = Sperre nach 429
+  let _interval = MIN_INTERVAL, _nextSlot = 0, _blockedUntil = 0, _relaxAt = 0, _failures = 0, _consec429 = 0, _epoch = 0;
   let _userMarket = localStorage.getItem('as_market') || 'DE'; // Fallback DE
   const _albumCache = new Map();
   const _trackCache = new Map(); // albumId → { tracks: [...], ts }
@@ -135,16 +148,49 @@ const SpotifyAPI = (() => {
   // ── HTTP ──────────────────────────────────────────────
   const _sleep = ms => new Promise(r => setTimeout(r, ms));
 
+  // Jede Anfrage reserviert sich ein eigenes Zeitfenster (synchron, also auch bei
+  // gleichzeitigen Aufrufen von Shuffle, Queue und Playlist): höchstens eine Anfrage
+  // pro _interval. Vorher rechneten parallele Aufrufer dieselbe Wartezeit aus und
+  // feuerten gleichzeitig. Während einer 429-Sperre warten alle gemeinsam.
   async function _throttle() {
-    const wait = MIN_INTERVAL - (Date.now() - _lastRequest);
-    if (wait > 0) await _sleep(wait);
-    _lastRequest = Date.now();
+    for (;;) {
+      const now = Date.now();
+      if (_blockedUntil - now > LONG_BLOCK) throw _rateLimitError();
+      if (_interval > MIN_INTERVAL && now >= _relaxAt) { _interval = Math.max(MIN_INTERVAL, _interval / 2); _relaxAt = now + RELAX_AFTER; }
+      const epoch = _epoch;
+      const slot = Math.max(now, _nextSlot, _blockedUntil);
+      _nextSlot = slot + _interval;
+      if (slot > now) await _sleep(slot - now);
+      // Kam inzwischen ein 429, neu einreihen: hinter die Sperre, mit dem neuen Abstand
+      if (epoch === _epoch && Date.now() >= _blockedUntil) return;
+    }
+  }
+
+  // 429: Sperre für alle, Abstand verdoppeln. Retry-After nur, wenn lesbar (Node/Tests);
+  // im Browser exponentiell. Kommen mehrere 429 aus derselben Welle (Sperre läuft schon),
+  // zählen sie nur einmal.
+  function _onRateLimit(res) {
+    if (Date.now() >= _blockedUntil) _consec429++;
+    _epoch++;
+    _nextSlot = 0; // reservierte Zeitfenster verfallen
+    const ra = parseInt(res.headers.get('Retry-After') || '', 10);
+    const wait = Number.isFinite(ra) && ra >= 0 ? ra : Math.min(BACKOFF_BASE * 2 ** (_consec429 - 1), BACKOFF_MAX);
+    _blockedUntil = Math.max(_blockedUntil, Date.now() + wait * 1000);
+    _interval = Math.min(Math.max(_interval * 2, MIN_INTERVAL), MAX_INTERVAL);
+    _relaxAt = Date.now() + wait * 1000 + RELAX_AFTER;
+    return wait;
   }
 
   // Fehler mit HTTP-Status, damit die App gezielt reagieren kann (z.B. 404 = Gerät weg)
   function _httpError(status, message) {
     const e = new Error(message);
     e.status = status;
+    return e;
+  }
+
+  function _rateLimitError() {
+    const e = _httpError(429, 'Rate limit exceeded — bitte später versuchen');
+    e.retryAt = _blockedUntil;
     return e;
   }
 
@@ -156,7 +202,14 @@ const SpotifyAPI = (() => {
     return id;
   }
 
-  async function _fetch(endpoint, options = {}, retryCount = 0) {
+  // Zählt fehlgeschlagene Anfragen (429, Netz, HTTP-Fehler) — die Playlist-Erzeugung
+  // unterscheidet damit „Quelle erschöpft" von „Spotify hat gerade nicht geantwortet".
+  async function _fetch(endpoint, options = {}) {
+    try { return await _request(endpoint, options, 0); }
+    catch (err) { if (err.message !== 'NOT_AUTHENTICATED') _failures++; throw err; }
+  }
+
+  async function _request(endpoint, options, retryCount) {
     await _throttle();
     const token = await getToken();
     if (!token) throw new Error('NOT_AUTHENTICATED');
@@ -167,15 +220,16 @@ const SpotifyAPI = (() => {
     });
 
     if (res.status === 401) {
-      if (!retryCount) { await _refreshAccessToken(); return _fetch(endpoint, options, 1); }
+      if (!retryCount) { await _refreshAccessToken(); return _request(endpoint, options, 1); }
       _clearAuth(); throw new Error('NOT_AUTHENTICATED');
     }
+    if (res.status !== 429) _consec429 = 0;
     if (res.status === 429) {
-      const wait = parseInt(res.headers.get('Retry-After')||'30', 10);
-      console.warn(`[API] Rate limited, waiting ${wait}s… (attempt ${retryCount + 1}/3)`);
-      await _sleep(wait * 1000);
-      if (retryCount < 3) return _fetch(endpoint, options, retryCount + 1);
-      throw _httpError(429, 'Rate limit exceeded — bitte später versuchen');
+      const wait = _onRateLimit(res);
+      console.warn(`[API] Rate limited — alle Anfragen pausieren ${wait}s, Abstand jetzt ${_interval} ms (Versuch ${retryCount + 1}/3)`);
+      // Der nächste Versuch wartet in _throttle() die Sperre ab — oder meldet sie sofort, wenn sie lang ist
+      if (retryCount < 3) return _request(endpoint, options, retryCount + 1);
+      throw _rateLimitError();
     }
     if (res.status === 403) {
       const d = await res.json().catch(()=>({}));
@@ -264,12 +318,12 @@ const SpotifyAPI = (() => {
   // ── TRACK CACHE ───────────────────────────────────────
   function _isTracksCached(albumId) {
     const c = _trackCache.get(albumId);
-    return !!(c && Date.now() - c.ts < CACHE_TTL);
+    return !!(c && Date.now() - c.ts < TRACK_CACHE_TTL);
   }
 
   async function _getCachedTracks(albumId, albumData) {
     const cached = _trackCache.get(albumId);
-    if (cached && Date.now() - cached.ts < CACHE_TTL) return cached.tracks;
+    if (cached && Date.now() - cached.ts < TRACK_CACHE_TTL) return cached.tracks;
     if (!RE_SPOTIFY_ID.test(String(albumId))) return [];
     const data = await _fetch(`/albums/${_sid(albumId)}/tracks?limit=50&market=${_userMarket}`).catch(()=>null);
     if (!data?.items?.length) return [];
@@ -289,7 +343,7 @@ const SpotifyAPI = (() => {
     if (!data?.cache) return false;
     let count = 0;
     for (const [albumId, entry] of Object.entries(data.cache)) {
-      if (RE_SPOTIFY_ID.test(albumId) && entry?.ts && Date.now() - entry.ts < CACHE_TTL && Array.isArray(entry.tracks)) {
+      if (RE_SPOTIFY_ID.test(albumId) && entry?.ts && Date.now() - entry.ts < TRACK_CACHE_TTL && Array.isArray(entry.tracks)) {
         _trackCache.set(albumId, { tracks: entry.tracks.map(_slimTrack), ts: entry.ts });
         count++;
       }
@@ -701,6 +755,8 @@ const SpotifyAPI = (() => {
     replacePlaylistItems, updatePlaylistDetails, savePlaylistToLibrary,
     getRandomTrackByGenre, getAvailableGenres,
     setServerCacheUrl, loadServerCache, loadServerTrackCache, syncFetch,
+    failureCount: () => _failures,
+    rateLimitedFor: () => Math.max(0, _blockedUntil - Date.now()),
   };
 
 })();

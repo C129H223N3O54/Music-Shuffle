@@ -11,6 +11,10 @@ const PLAYLIST_SIZE = 250;
 // Fehlversuche in Folge, nach denen eine Quelle als erschöpft gilt
 // (alle passenden Songs sind schon in der Playlist).
 const PLAYLIST_MAX_MISSES = { artist: 3, album: 3, genre: 6 };
+// Ladefehler in Folge (429, Netz), nach denen die Erzeugung abbricht. Ladefehler
+// zählen NICHT als Fehlversuch einer Quelle — sonst galten bei 429 ganze Artists als
+// erschöpft und die Playlist endete nach wenigen Songs (v1.8.0: 50 statt 250).
+const PLAYLIST_MAX_ERRORS = 8;
 
 function _cloneLock(lock) {
   const out = {};
@@ -35,6 +39,7 @@ async function buildListPlaylistTracks(list, { size = PLAYLIST_SIZE, onProgress 
     rr: { queue: [], index: 0 },
   };
   const seen = new Set(), tracks = [], misses = new Map(), exhausted = new Set();
+  let errStreak = 0, lastErr = null;
   const keyOf = s => `${s.type}:${s.type === 'genre' ? s.data : s.data.id}`;
   const view = () => ({
     ...list,
@@ -50,19 +55,33 @@ async function buildListPlaylistTracks(list, { size = PLAYLIST_SIZE, onProgress 
     const source = chooseSource(v, { ctx });
     if (!source) break;
 
-    let track = null;
+    let track = null, failed = false;
+    const f0 = SpotifyAPI.failureCount();
     try { ({ track } = await fetchTrackFor(source, v, ctx)); }
-    catch (err) { if (err.message === 'NOT_AUTHENTICATED') throw err; track = null; }
+    catch (err) { if (err.message === 'NOT_AUTHENTICATED') throw err; track = null; failed = true; lastErr = err; }
     if (signal?.aborted) throw new Error('ABORTED');
+    failed = failed || SpotifyAPI.failureCount() > f0;
 
     const ids = track ? [track.id, ...(track.variantIds || [])].filter(Boolean) : [];
     if (!track?.uri || !ids.length || ids.some(id => seen.has(id))) {
+      if (failed) {
+        // Spotify hat nicht (vollständig) geantwortet — sagt nichts über die Quelle aus
+        if (++errStreak >= PLAYLIST_MAX_ERRORS || SpotifyAPI.rateLimitedFor() > 60000) {
+          const e = new Error(SpotifyAPI.rateLimitedFor() > 0 || lastErr?.status === 429 ? 'RATE_LIMITED' : (lastErr?.message || 'Spotify antwortet nicht'));
+          e.retryAt = Date.now() + SpotifyAPI.rateLimitedFor();
+          e.collected = tracks.length;
+          throw e;
+        }
+        attempt--; // nicht aufs Versuchsbudget anrechnen — die Drossel wartet ohnehin
+        continue;
+      }
       const k = keyOf(source), n = (misses.get(k) || 0) + 1;
       misses.set(k, n);
       if (n >= PLAYLIST_MAX_MISSES[source.type]) exhausted.add(k);
       continue;
     }
     misses.delete(keyOf(source));
+    errStreak = 0;
 
     // Kopie der Sperre pflegen (wie lockTrackForArtist, nur eben nicht im State)
     const artistId = track.artistId || track.artists?.[0]?.id || null;
@@ -118,54 +137,103 @@ async function saveListPlaylist(list, uris) {
   return { id: pl.id, name, created: true };
 }
 
-// ── DIALOG ────────────────────────────────────────────────────────────────────
-let _lpAbort = null; // AbortController des laufenden Durchlaufs
+// ── DIALOG + HINTERGRUND-CHIP ────────────────────────────────────────────────
+// „Im Hintergrund": Der Dialog verschwindet, die Erzeugung läuft weiter und ein Chip
+// im Toast-Stapel (unten rechts) zeigt den Fortschritt. Klick auf den Chip öffnet den
+// Dialog wieder. Die App bleibt währenddessen voll bedienbar (Tab/App muss offen bleiben).
+let _lpAbort = null;              // AbortController des laufenden Durchlaufs
+let _lpState = { phase: 'idle' }; // idle | intro | running | saving | done | error
+let _lpListId = null;             // Liste des Dialogs — bleibt, auch wenn nebenbei die aktive Liste wechselt
 
 function _lpEl(id) { return document.getElementById(id); }
+function _lpModalOpen() { return !_lpEl('modal-list-playlist').classList.contains('hidden'); }
 
-function _lpShow(state, { n = 0, total = PLAYLIST_SIZE, text = '', url = '' } = {}) {
-  const running = state === 'running' || state === 'saving';
-  _lpEl('lp-progress').classList.toggle('hidden', state === 'intro');
-  _lpEl('lp-bar-fill').style.width = `${Math.round((state === 'done' ? 1 : n / total) * 100)}%`;
+function _lpShow(phase, { n = 0, total = PLAYLIST_SIZE, text = '', url = '' } = {}) {
+  _lpState = { phase, n, total, text, url };
+  const running = phase === 'running' || phase === 'saving';
+  _lpEl('lp-progress').classList.toggle('hidden', phase === 'intro');
+  _lpEl('lp-bar-fill').style.width = `${Math.round((phase === 'done' ? 1 : n / total) * 100)}%`;
   _lpEl('lp-status').textContent = text;
-  _lpEl('lp-status').classList.toggle('lp-error', state === 'error');
+  _lpEl('lp-status').classList.toggle('lp-error', phase === 'error');
   const open = _lpEl('lp-open');
-  open.classList.toggle('hidden', state !== 'done');
+  open.classList.toggle('hidden', phase !== 'done');
   if (url) open.href = url;
-  const start = _lpEl('lp-start');
-  start.classList.toggle('hidden', running || state === 'done');
+  _lpEl('lp-start').classList.toggle('hidden', running || phase === 'done');
+  _lpEl('lp-min').classList.toggle('hidden', !running);
   const cancel = _lpEl('lp-cancel');
-  cancel.textContent = I18N.t(state === 'done' || state === 'error' ? 'btn_close' : 'btn_cancel');
-  cancel.disabled = state === 'saving'; // Speichern läuft in einem Rutsch durch
+  cancel.textContent = I18N.t(phase === 'done' || phase === 'error' ? 'btn_close' : 'btn_cancel');
+  cancel.disabled = phase === 'saving'; // Speichern läuft in einem Rutsch durch
+  _lpRenderChip();
 }
 
+function _lpRenderChip() {
+  const chip = _lpEl('lp-chip');
+  const { phase, n = 0, total = PLAYLIST_SIZE, text = '' } = _lpState;
+  const show = ['running', 'saving', 'done', 'error'].includes(phase) && !_lpModalOpen();
+  chip.classList.toggle('hidden', !show);
+  if (!show) return;
+  chip.classList.toggle('lp-chip-done', phase === 'done');
+  chip.classList.toggle('lp-chip-error', phase === 'error');
+  _lpEl('lp-chip-text').textContent = phase === 'done' ? I18N.t('lp_chip_done')
+    : phase === 'error' ? I18N.t('lp_chip_error') : I18N.t('lp_chip_running', { n, total });
+  _lpEl('lp-chip-fill').style.width = `${Math.round((phase === 'done' ? 1 : n / total) * 100)}%`;
+  chip.title = text; // aktueller Status, z.B. „Spotify bremst gerade …"
+}
+
+function _lpSetModal(open) {
+  _lpEl('modal-list-playlist').classList.toggle('hidden', !open);
+  _lpRenderChip();
+}
+
+// Listen-Menü: neuen Durchlauf für die aktive Liste vorbereiten —
+// läuft schon einer, wird der gezeigt (immer nur einer gleichzeitig).
 function openListPlaylistDialog() {
+  if (_lpAbort) { _lpSetModal(true); return; }
   const list = getActiveList();
   if (!list || !_buildPool(list).length) { showToast(I18N.t('toast_no_artists'), 'error'); return; }
-  _lpEl('modal-list-playlist').classList.remove('hidden');
-  if (_lpAbort) return; // läuft schon — nur wieder anzeigen
+  _lpListId = list.id;
   const name = listPlaylistName(list);
   _lpEl('lp-text').textContent   = I18N.t('lp_intro', { n: PLAYLIST_SIZE, list: list.name });
   _lpEl('lp-target').textContent = I18N.t(list.playlistId ? 'lp_target_update' : 'lp_target_new', { name });
   _lpEl('lp-start').textContent  = I18N.t(list.playlistId ? 'lp_btn_update' : 'lp_btn_create');
   _lpShow('intro');
+  _lpSetModal(true);
 }
 
+// Chip: Dialog mit dem aktuellen Stand wieder öffnen
+function restoreListPlaylistDialog() { _lpSetModal(true); }
+
+function minimizeListPlaylistDialog() { _lpSetModal(false); }
+
+// Abbrechen wirkt sofort — auch wenn gerade eine Anfrage auf das Ende einer
+// Spotify-Pause wartet; der Durchlauf beendet sich danach still.
 function closeListPlaylistDialog() {
-  if (_lpAbort) { _lpAbort.abort(); return; } // Abbrechen — der Durchlauf schließt den Dialog selbst
-  _lpEl('modal-list-playlist').classList.add('hidden');
+  if (_lpAbort) { _lpAbort.abort(); _lpAbort = null; showToast(I18N.t('toast_lp_aborted'), 'info'); }
+  _lpState = { phase: 'idle' };
+  _lpSetModal(false);
 }
 
 async function runListPlaylist() {
-  const list = getActiveList();
+  const list = State.lists.find(l => l.id === _lpListId) || getActiveList();
   if (!list || _lpAbort) return;
   const abort = _lpAbort = new AbortController();
-  _lpShow('running', { text: I18N.t('lp_collecting', { n: 0, total: PLAYLIST_SIZE }) });
+  let done = 0;
+  const status = () => {
+    const wait = SpotifyAPI.rateLimitedFor();
+    const text = wait > 0 ? I18N.t('lp_waiting', { n: done, total: PLAYLIST_SIZE, s: Math.ceil(wait / 1000) })
+                          : I18N.t('lp_collecting', { n: done, total: PLAYLIST_SIZE });
+    if (_lpAbort === abort) _lpShow('running', { n: done, text });
+  };
+  status();
+  const ticker = setInterval(status, 1000); // zeigt Spotify-Pausen (429) live an
   try {
     const tracks = await buildListPlaylistTracks(list, {
       signal: abort.signal,
-      onProgress: (n, total) => _lpShow('running', { n, total, text: I18N.t('lp_collecting', { n, total }) }),
+      onProgress: n => { done = n; status(); },
     });
+    clearInterval(ticker);
+    if (abort.signal.aborted) return;
+    done = tracks.length;
     if (!tracks.length) throw new Error(I18N.t('lp_none'));
     _lpShow('saving', { n: tracks.length, text: I18N.t('lp_saving') });
     const pl = await saveListPlaylist(list, tracks.map(t => t.uri));
@@ -174,17 +242,21 @@ async function runListPlaylist() {
     _lpShow('done', { text, url: `https://open.spotify.com/playlist/${pl.id}` });
     showToast(I18N.t(pl.created ? 'msg_lp_created' : 'msg_lp_updated', { name: pl.name, n: tracks.length }), 'success');
   } catch (err) {
-    if (err.message === 'ABORTED') {
-      _lpEl('modal-list-playlist').classList.add('hidden');
-      showToast(I18N.t('toast_lp_aborted'), 'info');
+    clearInterval(ticker);
+    if (err.message === 'ABORTED' || abort.signal.aborted) {
+      // Dialog ist schon zu, Hinweis kam beim Klick
     } else if (err.message === 'NOT_AUTHENTICATED') {
-      _lpEl('modal-list-playlist').classList.add('hidden');
+      _lpState = { phase: 'idle' };
+      _lpSetModal(false);
       showLoginScreen();
     } else {
       // Logins von vor v1.5.2 haben die Playlist-Berechtigung noch nicht
-      const text = /scope|Forbidden/i.test(err.message) ? I18N.t('toast_playlist_relogin') : I18N.t('msg_error', { error: err.message });
+      const time = new Date(err.retryAt || Date.now()).toLocaleTimeString(I18N.getLang() === 'de' ? 'de-DE' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+      const text = err.message === 'RATE_LIMITED' || err.status === 429 ? I18N.t('lp_rate_limited', { time, n: err.collected ?? done })
+        : /scope|Forbidden/i.test(err.message) ? I18N.t('toast_playlist_relogin') : I18N.t('msg_error', { error: err.message });
       _lpShow('error', { text });
       _lpEl('lp-start').textContent = I18N.t('lp_btn_retry');
+      if (!_lpModalOpen()) showToast(text, 'error'); // minimiert: Fehler trotzdem sichtbar machen
     }
   } finally {
     if (_lpAbort === abort) _lpAbort = null;

@@ -35,6 +35,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 
 const PORT = process.env.PORT || 3001;
 const DATA_DIR        = process.env.DATA_DIR        || '/data';
@@ -68,7 +69,9 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '*').split(',').map(x =>
 const SPOTIFY_ME_URL  = process.env.SPOTIFY_ME_URL || 'https://api.spotify.com/v1/me'; // für Tests überschreibbar
 const AUTH_ENABLED    = ALLOWED_USERS.length > 0;
 
-const CACHE_TTL     = 24 * 60 * 60 * 1000;   // wie im Client
+const CACHE_TTL     = 24 * 60 * 60 * 1000;   // Album-Listen pro Artist — wie im Client
+const TRACK_CACHE_TTL = 30 * CACHE_TTL;      // Songlisten pro Album ändern sich praktisch nie — wie im Client
+const GZIP_MIN      = 16 * 1024;             // größere JSON-Antworten (v.a. /api/tracks) komprimiert senden
 const MAX_BODY      = 20 * 1024 * 1024;      // 20 MB
 const CACHE_FLUSH_MS = 2000;                 // Cache-Schreibvorgänge bündeln
 
@@ -129,7 +132,7 @@ function slimTrack(t) {
 }
 
 // ── CACHE-STORES (im Speicher, gebündelt + kompakt geschrieben) ──
-function createCacheStore(file, field, slim) {
+function createCacheStore(file, field, slim, ttl) {
   const loaded = readJSON(file, () => ({ cache: {}, updatedAt: null }));
   const store = { cache: {}, updatedAt: loaded.updatedAt };
   let timer = null;
@@ -138,7 +141,7 @@ function createCacheStore(file, field, slim) {
     const now = Date.now();
     let removed = 0;
     for (const [k, v] of Object.entries(store.cache)) {
-      if (!v || !v.ts || now - v.ts > CACHE_TTL || !Array.isArray(v[field])) { delete store.cache[k]; removed++; }
+      if (!v || !v.ts || now - v.ts > ttl || !Array.isArray(v[field])) { delete store.cache[k]; removed++; }
     }
     return removed;
   }
@@ -170,8 +173,8 @@ function createCacheStore(file, field, slim) {
   };
 }
 
-const albumCache = createCacheStore(CACHE_FILE,  'albums', slimAlbum);
-const trackCache = createCacheStore(TRACKS_FILE, 'tracks', slimTrack);
+const albumCache = createCacheStore(CACHE_FILE,  'albums', slimAlbum, CACHE_TTL);
+const trackCache = createCacheStore(TRACKS_FILE, 'tracks', slimTrack, TRACK_CACHE_TTL);
 
 // ── HTTP HELPERS ──────────────────────────────────────────
 const SECURITY_HEADERS = {
@@ -194,8 +197,17 @@ function corsHeaders(req) {
 }
 
 function sendJSON(req, res, status, data) {
-  const body = JSON.stringify(data);
-  res.writeHead(status, { ...SECURITY_HEADERS, ...corsHeaders(req), 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
+  let body = Buffer.from(JSON.stringify(data));
+  const headers = { ...SECURITY_HEADERS, ...corsHeaders(req), 'Content-Type': 'application/json' };
+  // Der Track-Cache hält 30 Tage und wird beim App-Start komplett geladen — komprimiert
+  // ist er nur einen Bruchteil so groß (viele wiederholte Album-Angaben pro Song).
+  if (body.length >= GZIP_MIN && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    body = zlib.gzipSync(body);
+    headers['Content-Encoding'] = 'gzip';
+    headers.Vary = 'Accept-Encoding';
+  }
+  headers['Content-Length'] = body.length;
+  res.writeHead(status, headers);
   res.end(body);
 }
 

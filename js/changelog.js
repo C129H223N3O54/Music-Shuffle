@@ -7,6 +7,39 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '1.8.1',
+    date: '2026-12-05',
+    label: { de: 'Drosselung (429) + Playlist im Hintergrund', en: 'Rate Limits (429) + Background Playlist' },
+    added: {
+      de: ['Playlist für unterwegs läuft auf Wunsch im Hintergrund weiter („Im Hintergrund"): ein Chip unten rechts zeigt den Fortschritt, ein Klick darauf öffnet den Dialog wieder — die App bleibt währenddessen bedienbar'],
+      en: ['Playlist to go can keep running in the background ("Run in background"): a chip at the bottom right shows the progress, clicking it reopens the dialog — the app stays usable meanwhile'],
+    },
+    fixed: {
+      de: [
+        'Playlist für unterwegs endete bei Spotify-Fehlern (429) nach wenigen Songs — Ladefehler zählen nicht mehr als „Artist erschöpft"',
+        'Die Drossel (1 Anfrage/s) hielt bei gleichzeitigen Anfragen nicht — Shuffle, Queue und Playlist konnten zusammen mehrere Anfragen auf einmal schicken',
+        'Nach einem 429 haben die anderen Anfragen einfach weitergemacht und jede einzeln alle 30 s nachgefragt — das hielt die Spotify-Sperre am Leben',
+      ],
+      en: [
+        'Playlist to go ended after a few songs on Spotify errors (429) — loading errors no longer count as "artist exhausted"',
+        'The throttle (1 request/s) did not hold for concurrent requests — shuffle, queue and playlist together could send several requests at once',
+        'After a 429 the other requests simply kept going and each retried every 30 s on its own — which kept the Spotify block alive',
+      ],
+    },
+    changed: {
+      de: [
+        'Nach einem 429 pausieren alle Anfragen gemeinsam, danach mit größerem Abstand. Spotify verrät dem Browser die Sperrdauer nicht, deshalb wartet die App 30 s, 60 s … und schickt pro Sperre nur eine Testanfrage',
+        'Längere Sperren meldet die App sofort mit Uhrzeit, statt minutenlang festzuhängen; die Playlist zeigt Pausen live an („Spotify bremst gerade, weiter in … s")',
+        'Songlisten der Alben bleiben 30 Tage im Cache statt 24 h (sie ändern sich praktisch nie) — Playlist und Shuffle müssen viel seltener bei Spotify nachfragen. Album-Listen pro Artist weiter 24 h, damit neue Releases schnell auftauchen',
+      ],
+      en: [
+        'After a 429 all requests pause together, then continue with a larger gap. Spotify does not tell the browser how long the block lasts, so the app waits 30 s, 60 s … and sends only one probe per block',
+        'Longer blocks are reported right away with a time instead of hanging for minutes; the playlist shows pauses live ("Spotify is throttling, continuing in … s")',
+        'Album track lists stay cached for 30 days instead of 24 h (they practically never change) — playlist and shuffle ask Spotify far less often. Album lists per artist stay at 24 h so new releases show up quickly',
+      ],
+    },
+  },
+  {
     version: '1.8.0',
     date: '2026-12-04',
     label: { de: 'Playlist für unterwegs', en: 'Playlist to Go' },

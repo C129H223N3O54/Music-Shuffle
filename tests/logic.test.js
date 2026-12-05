@@ -7,15 +7,21 @@ const { check, report } = require('./harness');
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'spotify-api.js'), 'utf8')
   .replace('const MIN_INTERVAL = 1000;', 'const MIN_INTERVAL = 0;'); // Drosselung im Test aus
 const SCRIPT = new vm.Script(SRC + ';this.SpotifyAPI = SpotifyAPI;');
+// Für die Drossel-Tests (L21–L23): echte Drossel, aber Zeiten im Millisekundenbereich
+const SCRIPT_THROTTLED = new vm.Script(fs.readFileSync(path.join(__dirname, '..', 'spotify-api.js'), 'utf8')
+  .replace('const MIN_INTERVAL = 1000;', 'const MIN_INTERVAL = 50;')
+  .replace('const MAX_INTERVAL = 4000;', 'const MAX_INTERVAL = 200;')
+  .replace('const LONG_BLOCK   = 60000;', 'const LONG_BLOCK   = 150;')
+  .replace('const BACKOFF_BASE = 30;', 'const BACKOFF_BASE = 0.05;') + ';this.SpotifyAPI = SpotifyAPI;');
 
 function resp(status, body, headers = {}) {
   return { status, ok: status >= 200 && status < 300, headers: { get: k => headers[k] ?? null }, json: async () => body };
 }
-function makeApi(routes, { loggedIn = true } = {}) {
+function makeApi(routes, { loggedIn = true, script = SCRIPT } = {}) {
   const calls = [], store = {};
   const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
   const fetchMock = async (url, opts = {}) => {
-    calls.push({ url: String(url), method: opts.method || 'GET', body: opts.body, headers: opts.headers || {} });
+    calls.push({ url: String(url), method: opts.method || 'GET', body: opts.body, headers: opts.headers || {}, t: Date.now() });
     for (const [re, fn] of routes) { const m = String(url).match(re); if (m) return fn(m, opts); }
     return resp(404, { error: 'no route' });
   };
@@ -24,7 +30,7 @@ function makeApi(routes, { loggedIn = true } = {}) {
     window: win, document: { title: '' }, setTimeout, clearTimeout, AbortController, URLSearchParams, TextEncoder,
     crypto: globalThis.crypto, btoa, Date, Math, JSON, Promise };
   vm.createContext(ctx);
-  SCRIPT.runInContext(ctx);
+  script.runInContext(ctx);
   if (loggedIn) store.spotify_auth = JSON.stringify({ accessToken: 'AT', tokenExpiry: Date.now() + 3600e3, refreshToken: 'RT1' });
   ctx.SpotifyAPI.init('cid', 'https://x/');
   return { api: ctx.SpotifyAPI, calls, store, win };
@@ -226,6 +232,76 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
       !err && seq.join(' | ') === 'PUT /playlists/PL1/items | POST /playlists/PL1/items | POST /playlists/PL1/items | PUT /playlists/PL1 | PUT /me/library?uris=spotify:playlist:PL1'
         && sizes === '100/100/50' && bad === 400,
       `${err ? 'Fehler: ' + err.message + ' — ' : ''}${seq.join(' | ')} — Blöcke ${sizes}, manipulierte ID → ${bad}`);
+  }
+
+  // L21 — Drossel hält auch bei gleichzeitigen Aufrufen (Shuffle + Queue + Playlist parallel)
+  {
+    const { api, calls } = makeApi([[/\/search/, () => resp(200, { artists: { items: [] } })]], { script: SCRIPT_THROTTLED });
+    await Promise.all(Array.from({ length: 6 }, () => api.searchArtists('x')));
+    const gaps = calls.slice(1).map((c, i) => c.t - calls[i].t);
+    check('L21 Drossel: 6 parallele Anfragen gehen nacheinander raus (≥ MIN_INTERVAL Abstand), nicht gleichzeitig',
+      // Gesamtdauer statt Einzelabstand (Timer können sich verspäten); gleichzeitig = Abstand ~0 ms
+      calls.length === 6 && calls[5].t - calls[0].t >= 230 && Math.min(...gaps) >= 20, `Abstände ${gaps.join('/')} ms (MIN_INTERVAL im Test 50 ms)`);
+  }
+
+  // L22 — 429 ohne lesbares Retry-After (wie im Browser): ALLE Anfragen pausieren gemeinsam,
+  //        danach größerer Abstand; nichts schlägt fehl
+  {
+    let first = true;
+    const { api, calls } = makeApi([[/\/search/, () => { if (first) { first = false; return resp(429, {}); } return resp(200, { artists: { items: [] } }); }]], { script: SCRIPT_THROTTLED });
+    const f0 = api.failureCount();
+    const p = Promise.all(Array.from({ length: 4 }, () => api.searchArtists('x')));
+    await new Promise(r => setTimeout(r, 10));
+    const blocked = api.rateLimitedFor();
+    const res = await p.then(() => 'ok', e => e.message);
+    const t429 = calls[0].t, after = calls.slice(1).map(c => c.t - t429);
+    const gaps = calls.slice(2).map((c, i) => c.t - calls[i + 1].t);
+    check('L22 429 ohne Retry-After: alle pausieren gemeinsam (Backoff), danach doppelter Abstand, keine Anfrage schlägt fehl',
+      res === 'ok' && blocked > 0 && Math.min(...after) >= 40 && calls[4].t - calls[1].t >= 280 && Math.min(...gaps) >= 60 && api.failureCount() === f0 && calls.length === 5,
+      `Ergebnis ${res}, Sperre gemeldet ${blocked} ms, erste Anfrage nach dem 429 nach ${Math.min(...after)} ms, Abstände danach ${gaps.join('/')} ms, ${calls.length} Anfragen`);
+  }
+
+  // L23 — Dauerhaftes 429: exponentiell zurückweichen, lange Sperren sofort melden statt warten,
+  //        pro Sperre nur EINE Testanfrage; lesbares Retry-After (z. B. 1 h) gilt direkt
+  {
+    const { api, calls } = makeApi([[/\/search/, () => resp(429, {})]], { script: SCRIPT_THROTTLED });
+    const t0 = Date.now();
+    const e1 = await api.searchArtists('x').catch(e => e);
+    const ms = Date.now() - t0, n1 = calls.length;
+    const e2 = await api.searchArtists('x').catch(e => e);
+    const n2 = calls.length;
+    await new Promise(r => setTimeout(r, Math.max(0, e1.retryAt - Date.now()) + 20));
+    const e3 = await api.searchArtists('x').catch(e => e);
+    const n3 = calls.length;
+    const h = makeApi([[/\/search/, () => resp(429, {}, { 'Retry-After': '3600' })]], { script: SCRIPT_THROTTLED });
+    const e4 = await h.api.searchArtists('x').catch(e => e);
+    check('L23 Dauer-429: Backoff 50→100→200 ms, dann sofort melden; während der Sperre keine Anfrage, danach genau eine; Retry-After 1 h wird übernommen',
+      e1.status === 429 && n1 === 3 && ms < 1000 && e2.status === 429 && n2 === n1 && e3.status === 429 && n3 === n1 + 1
+        && api.failureCount() === 3 && e4.status === 429 && h.calls.length === 1 && e4.retryAt - Date.now() > 3500e3,
+      `1. Aufruf: ${n1} Anfragen, ${ms} ms → ${e1.status}; während Sperre: ${n2 - n1} Anfragen; nach Sperre: ${n3 - n2}; Fehler gezählt ${api.failureCount()}; Retry-After 1 h → ${h.calls.length} Anfrage, frei in ${Math.round((e4.retryAt - Date.now()) / 60000)} min`);
+  }
+
+  // L24 — Cache-Lebensdauer: Songlisten pro Album 30 Tage (ändern sich praktisch nie),
+  //        Album-Listen pro Artist weiter 24 h (neue Releases)
+  {
+    const DAY = 24 * 3600e3, now = Date.now();
+    const tr = id => ({ id, name: id, uri: 'spotify:track:' + id, duration_ms: 1, artists: [{ id: 'A1', name: 'A' }] });
+    const { api, calls } = makeApi([
+      [/\/api\/tracks$/, () => resp(200, { cache: { W10: { ts: now - 10 * DAY, tracks: [tr('t10')] }, W31: { ts: now - 31 * DAY, tracks: [tr('t31')] } } })],
+      [/\/api\/cache$/, () => resp(200, { cache: { ART1: { ts: now - 2 * DAY, albums: [{ id: 'X', name: 'X', total_tracks: 1 }] } } })],
+      [/\/albums\/\w+\/tracks/, () => resp(200, { items: [tr('neu')] })],
+    ]);
+    api.setServerCacheUrl('https://sync.test');
+    await api.loadServerTrackCache();
+    const albumsLoaded = await api.loadServerCache();
+    const n0 = calls.filter(c => c.url.includes('api.spotify.com')).length;
+    const t10 = await api.getAlbumTracks('W10');
+    const n1 = calls.filter(c => c.url.includes('api.spotify.com')).length;
+    await api.getAlbumTracks('W31');
+    const n2 = calls.filter(c => c.url.includes('api.spotify.com')).length;
+    check('L24 Cache: 10 Tage alte Songliste kommt aus dem Cache (keine Spotify-Anfrage), 31 Tage alte wird neu geladen, Album-Liste von vorgestern nicht übernommen',
+      t10[0]?.id === 't10' && n1 === n0 && n2 === n1 + 1 && albumsLoaded === false,
+      `10 Tage: ${n1 - n0} Anfragen (${t10[0]?.id}), 31 Tage: ${n2 - n1} Anfrage, Album-Liste 2 Tage alt übernommen: ${albumsLoaded}`);
   }
 
   // L11 — Login fragt die Playlist-Berechtigungen an

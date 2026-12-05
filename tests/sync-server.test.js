@@ -11,11 +11,17 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-sync-'));
 const F = n => path.join(DIR, n);
 const DAY = 24 * 3600e3;
 
-// Vorhandener (alter, aufgeblähter) Track-Cache: 1 frischer + 1 abgelaufener Eintrag
+// Vorhandener (alter, aufgeblähter) Track-Cache: frisch, 10 Tage (gilt — Songlisten 30 Tage), abgelaufen (31 Tage)
 fs.writeFileSync(F('tracks.json'), JSON.stringify({ cache: {
   FRESH: { ts: Date.now(), tracks: [{ id: 't1', name: 'Song', uri: 'u', available_markets: Array(180).fill('DE'), external_urls: { spotify: 'x' }, artists: [{ id: 'a', name: 'A', href: 'h' }], album: { name: 'Alb', release_date: '2020', album_type: 'album', images: [] } }] },
-  OLD:   { ts: Date.now() - 2 * DAY, tracks: [{ id: 't2', name: 'Alt' }] },
+  WEEKS: { ts: Date.now() - 10 * DAY, tracks: [{ id: 't3', name: 'Zehn Tage' }] },
+  OLD:   { ts: Date.now() - 31 * DAY, tracks: [{ id: 't2', name: 'Alt' }] },
 } }, null, 2));
+// Album-Listen pro Artist gelten weiterhin 24 h (neue Releases)
+fs.writeFileSync(F('cache.json'), JSON.stringify({ cache: {
+  ARTNEW: { ts: Date.now(), albums: [{ id: 'X1', name: 'Neu', total_tracks: 1 }] },
+  ARTOLD: { ts: Date.now() - 2 * DAY, albums: [{ id: 'X2', name: 'Alt', total_tracks: 1 }] },
+} }));
 
 function start(extraEnv = {}, port = PORT, dir = DIR) {
   const F = n => path.join(dir, n);
@@ -41,9 +47,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   {
     const disk = fs.readFileSync(F('tracks.json'), 'utf8');
     const d = JSON.parse(disk);
-    check('S1 Start: abgelaufene Cache-Einträge entfernt, Tracks verschlankt, kompakt gespeichert',
-      d.cache.FRESH && !d.cache.OLD && !('available_markets' in d.cache.FRESH.tracks[0]) && !disk.includes('\n  '),
-      `Einträge: ${Object.keys(d.cache).join(',')}, Größe ${disk.length} B`);
+    const a = JSON.parse(fs.readFileSync(F('cache.json'), 'utf8'));
+    check('S1 Start: abgelaufene Einträge entfernt (Songlisten nach 30 Tagen, Album-Listen nach 24 h), Tracks verschlankt, kompakt',
+      d.cache.FRESH && d.cache.WEEKS && !d.cache.OLD && a.cache.ARTNEW && !a.cache.ARTOLD && !('available_markets' in d.cache.FRESH.tracks[0]) && !disk.includes('\n  '),
+      `Songlisten: ${Object.keys(d.cache).join(',')}, Album-Listen: ${Object.keys(a.cache).join(',')}, Größe ${disk.length} B`);
   }
 
   // S2 history:null wird abgelehnt
@@ -67,11 +74,30 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   // S4 Abgelaufene POSTs landen nicht dauerhaft
   {
-    await req('POST', '/api/tracks', { albumId: 'STALE', tracks: [{ id: 'x', name: 'x' }], ts: Date.now() - 2 * DAY });
+    await req('POST', '/api/tracks', { albumId: 'STALE', tracks: [{ id: 'x', name: 'x' }], ts: Date.now() - 31 * DAY });
     await req('POST', '/api/tracks', { albumId: 'NEW', tracks: [{ id: 'y', name: 'y' }], ts: Date.now() });
     await sleep(2500); // gebündeltes Schreiben abwarten
     const d = JSON.parse(fs.readFileSync(F('tracks.json'), 'utf8'));
     check('S4 Track-Cache: Abgelaufenes wird beim Schreiben entfernt', d.cache.NEW && !d.cache.STALE, Object.keys(d.cache).join(','));
+  }
+
+  // S13 Große Antworten (Track-Cache, 30 Tage) kommen gzip-komprimiert, wenn der Client es kann
+  {
+    const tracks = Array.from({ length: 12 }, (_, i) => ({ id: 'T' + i, name: 'Song ' + i, uri: 'spotify:track:T' + i, duration_ms: 200000,
+      artists: [{ id: 'A1', name: 'Artist' }], album: { id: 'AL', name: 'Album', release_date: '2020', album_type: 'album',
+        images: [{ url: 'https://i.scdn.co/image/' + 'a'.repeat(40), width: 640, height: 640 }] } }));
+    for (let i = 0; i < 40; i++) await req('POST', '/api/tracks', { albumId: 'GZ' + i, tracks, ts: Date.now() });
+    const raw = await new Promise((resolve, reject) => {
+      http.get(BASE + '/api/tracks', { headers: { 'Accept-Encoding': 'gzip' } }, r => {
+        const chunks = []; r.on('data', c => chunks.push(c)); r.on('end', () => resolve({ enc: r.headers['content-encoding'], buf: Buffer.concat(chunks) }));
+      }).on('error', reject);
+    });
+    const plain = await req('GET', '/api/tracks', undefined, { 'Accept-Encoding': 'identity' });
+    let unzipped = null; try { unzipped = JSON.parse(require('zlib').gunzipSync(raw.buf)); } catch {}
+    const plainLen = JSON.stringify(plain.json).length;
+    check('S13 Track-Cache wird gzip-komprimiert ausgeliefert (und unkomprimiert, wenn der Client es nicht kann)',
+      raw.enc === 'gzip' && unzipped?.cache?.GZ39 && plain.json?.cache?.GZ39 && raw.buf.length * 5 < plainLen,
+      `gzip ${raw.buf.length} B statt ${plainLen} B, Content-Encoding ${raw.enc}`);
   }
 
   // S5 Atomar: viele parallele Schreibvorgänge → Datei immer gültiges JSON, keine tmp-Reste
@@ -88,7 +114,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // S6 Health mit Zählern
   {
     const h = await req('GET', '/api/health');
-    check('S6 Health zeigt trackHistory/albumCache/trackCache', h.json.status === 'ok' && h.json.trackHistory === 1 && h.json.albumCache === 1 && h.json.trackCache >= 2,
+    check('S6 Health zeigt trackHistory/albumCache/trackCache', h.json.status === 'ok' && h.json.trackHistory === 1 && h.json.albumCache === 2 && h.json.trackCache >= 2, // albumCache: A1 (S3) + ARTNEW (Seed)
       JSON.stringify(h.json));
   }
 
