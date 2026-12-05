@@ -2,7 +2,7 @@
 
 > Shuffle through your favorite Spotify artists and genres — no algorithm, just your picks.
 
-[![Version](https://img.shields.io/badge/version-1.7.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.8.0-blue.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Vanilla JS](https://img.shields.io/badge/Built%20with-Vanilla%20JS-yellow)
 ![Spotify API](https://img.shields.io/badge/Spotify-Web%20API%20%2B%20SDK-1DB954)
@@ -40,6 +40,7 @@
 - **Genre lists** — shuffle by genre
 - **Combo lists** — mix artists, albums and genres in one list
 - **Duplicate** and **merge** lists
+- **Playlist to go** — turns a list into a Spotify playlist of 250 songs, mixed fairly like the shuffle (filters, blacklist, artist spacing, song lock); one playlist per list, overwritten next time
 - **Import / Export** lists as JSON
 - **Cross-device sync** via optional self-hosted sync server
 

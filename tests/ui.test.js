@@ -69,6 +69,7 @@ const TRACKS = {
 };
 const ALL_TRACKS = Object.values(TRACKS).flat();
 const albumOf = id => Object.keys(TRACKS).find(a => TRACKS[a].some(t => t.id === id));
+let PL_GONE = false;
 
 const FAKE_SDK = `
 window.__state = null;
@@ -113,7 +114,9 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     if ((m = p.match(/^\/artists\/(\w+)\/albums$/))) return json({ items: +u.searchParams.get('offset') ? [] : (CATALOG[m[1]]?.albums || []) });
     if ((m = p.match(/^\/albums\/(\w+)\/tracks$/))) return json({ items: TRACKS[m[1]] || [] });
     if (p === '/search') return json({ artists: { items: [] }, tracks: { items: [] } });
-    if (p === '/me/playlists' && req.method() === 'POST') return json({ id: 'PL1' }, 201);
+    // PL_GONE: verknüpfte Playlist gibt es nicht mehr (U24) → 404, neue bekommt PL2
+    if (PL_GONE && p.startsWith('/playlists/PL1')) return json({ error: { status: 404, message: 'Not found' } }, 404);
+    if (p === '/me/playlists' && req.method() === 'POST') return json({ id: PL_GONE ? 'PL2' : 'PL1' }, 201);
     if (p === '/playlists/PL1/items' && req.method() === 'POST') return json({ snapshot_id: 's' }, 201);
     if (p === '/me/player/play') {
       // Gerät, das Spotify nicht (mehr) kennt → 404 wie im echten Leben
@@ -244,6 +247,74 @@ async function setupPage(context, { preloadAuth = true } = {}) {
   await page.waitForTimeout(500);
   const plReq = requests.slice(before3).filter(r => r.url.startsWith('https://api.spotify.com') && r.method === 'POST').map(r => new URL(r.url).pathname);
   check('U11 Playlist aus Verlauf nutzt /me/playlists + /playlists/{id}/items', plReq.join(' ') === '/v1/me/playlists /v1/playlists/PL1/items', plReq.join(' '));
+
+  // Playlist für unterwegs (v1.8.0): über das Listen-Menü, eine Playlist pro Liste
+  {
+    // Hintergrund-Nachladen der Live-App (fillQueue-Timer) anhalten — gemessen wird nur die Playlist
+    await page.evaluate(() => { window.__lpFill = fillQueue; window.fillQueue = async () => {}; });
+    await page.waitForTimeout(2500);
+    const prep = await page.evaluate(() => {
+      window.__lpPrev = { active: State.activeListId, bl: State.blacklistEnabled };
+      State.blacklistEnabled = false;
+      State.lists.push(normalizeList({ id: 'lp1', name: 'Unterwegs', artists: [
+        { id: 'A1', name: 'ROBSE', images: [], genres: [] }, { id: 'A2', name: 'Hiraes', images: [], genres: [] }], albums: [], genres: [], filters: { noRepeat: true } }));
+      switchActiveList('lp1');
+      return JSON.stringify({ lock: State.artistTrackHistory, q: State.queue.map(t => t.id), h: State.history.map(t => t.id) });
+    });
+    const spotifyCalls = from => requests.slice(from).filter(r => r.url.startsWith('https://api.spotify.com') && r.method !== 'GET')
+      .map(r => `${r.method} ${decodeURIComponent(new URL(r.url).pathname + new URL(r.url).search).replace('/v1', '')}`);
+    const runDialog = async () => {
+      await page.click('#list-options-btn');
+      await page.click('#list-playlist-btn');
+      const btn = await page.textContent('#lp-start');
+      await page.click('#lp-start');
+      await page.waitForSelector('#lp-open:not(.hidden), .lp-status.lp-error', { timeout: 15000 });
+      const res = await page.evaluate(() => ({ status: document.getElementById('lp-status').textContent, href: document.getElementById('lp-open').href, id: getActiveList().playlistId }));
+      await page.click('#lp-cancel');
+      return { btn, ...res };
+    };
+
+    const r0 = requests.length;
+    const first = await runDialog();
+    const c1 = spotifyCalls(r0);
+    const put1 = requests.slice(r0).find(r => r.method === 'PUT' && r.url.endsWith('/playlists/PL1/items'));
+    const uris = put1 ? JSON.parse(put1.body).uris : [];
+    const create = requests.slice(r0).find(r => r.method === 'POST' && r.url.endsWith('/me/playlists'));
+    const after = await page.evaluate(() => JSON.stringify({ lock: State.artistTrackHistory, q: State.queue.map(t => t.id), h: State.history.map(t => t.id) }));
+    check('U24 Playlist für unterwegs: neu anlegen, alle Songs der Liste je 1×, verknüpft, App-Zustand unverändert',
+      first.btn === 'Erstellen' && c1.join(' | ') === 'POST /me/playlists | PUT /playlists/PL1/items' && JSON.parse(create.body).name === 'Music Shuffle – Unterwegs'
+        && uris.length === 12 && new Set(uris).size === 12 && first.id === 'PL1' && first.href.endsWith('/playlist/PL1')
+        && first.status.includes('mehr gibt die Liste') && after === prep,
+      `Button „${first.btn}", ${c1.join(' | ')}, ${uris.length} Songs (${new Set(uris).size} eindeutig), playlistId ${first.id}, Status „${first.status}", State unverändert ${after === prep}`);
+
+    const r1 = requests.length;
+    const second = await runDialog();
+    const c2 = spotifyCalls(r1);
+    check('U25 Zweites Mal: dieselbe Playlist wird überschrieben (Details + Bibliothek), keine neue angelegt',
+      second.btn === 'Aktualisieren' && c2.join(' | ') === 'PUT /playlists/PL1/items | PUT /playlists/PL1 | PUT /me/library?uris=spotify:playlist:PL1' && second.id === 'PL1',
+      `Button „${second.btn}", ${c2.join(' | ')}`);
+
+    PL_GONE = true;
+    const r2 = requests.length;
+    const third = await runDialog();
+    PL_GONE = false;
+    const c3 = spotifyCalls(r2);
+    await page.evaluate(async () => { await Sync.save(); });
+    const listPost = requests.filter(r => r.url === SYNC + '/api/lists' && r.method === 'POST').pop();
+    const sent = listPost ? JSON.parse(listPost.body).lists.find(l => l.id === 'lp1') : null;
+    const kept = await page.evaluate(() => normalizeList(JSON.parse(JSON.stringify(getActiveList()))).playlistId);
+    check('U26 Verknüpfte Playlist weg (404) → neue anlegen und verknüpfen; playlistId geht mit zum Sync-Server',
+      c3.join(' | ') === 'PUT /playlists/PL1/items | POST /me/playlists | PUT /playlists/PL2/items' && third.id === 'PL2' && sent?.playlistId === 'PL2' && kept === 'PL2',
+      `${c3.join(' | ')}, playlistId ${third.id}, an den Sync-Server gesendet: ${sent?.playlistId}, nach Validierung: ${kept}`);
+
+    await page.evaluate(() => {
+      State.lists = State.lists.filter(l => l.id !== 'lp1');
+      State.blacklistEnabled = window.__lpPrev.bl;
+      window.fillQueue = window.__lpFill;
+      switchActiveList(window.__lpPrev.active);
+      LS.save();
+    });
+  }
 
   // Sync läuft angemeldet (Spotify-Token) gegen den Server mit ALLOWED_USERS
   const syncReqs = requests.filter(r => r.url.startsWith(SYNC + '/api/') && !r.url.endsWith('/api/health'));

@@ -1144,6 +1144,15 @@ button { cursor: pointer; border: none; background: none; color: inherit; font-f
 .modal-input:focus { border-color: var(--accent); }
 .modal-btns { display: flex; justify-content: flex-end; gap: 10px; }
 
+/* Playlist für unterwegs (v1.8.0) */
+.modal-text.lp-text { margin-bottom: 8px; }
+.lp-progress { margin: 4px 0 20px; }
+.lp-bar { height: 6px; background: var(--bg5); border-radius: 500px; overflow: hidden; }
+.lp-bar-fill { height: 100%; width: 0; background: var(--accent); border-radius: 500px; transition: width 0.3s ease; }
+.lp-status { color: var(--text2); font-size: 0.85rem; margin-top: 10px; }
+.lp-status.lp-error { color: var(--danger); }
+.lp-open { text-decoration: none; }
+
 /* Discovery grid */
 
 /* ══════════════════════════════════════

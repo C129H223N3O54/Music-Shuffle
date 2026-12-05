@@ -619,7 +619,8 @@ function importLists(file) {
       const existing = new Set(State.lists.map(l => l.id));
       const imported = data.lists.map(normalizeList).filter(Boolean).map(l => {
         // Gleiche ID wie eine vorhandene Liste → neue ID, sonst überschreibt der Sync die alte
-        if (existing.has(l.id)) l.id = 'l' + Date.now() + Math.random().toString(36).slice(2, 8);
+        // (und keine gemeinsame Playlist: die Kopie bekommt beim ersten Mal eine eigene)
+        if (existing.has(l.id)) { l.id = 'l' + Date.now() + Math.random().toString(36).slice(2, 8); delete l.playlistId; }
         existing.add(l.id);
         return l;
       });

@@ -5,12 +5,13 @@
 'use strict';
 
 // ── SMART SHUFFLE ─────────────────────────────────────────────────────────────
-function pickSmartArtist(artists) {
+// plays/now: Standard = echte Wiedergaben. Die Playlist-Erzeugung übergibt ihre
+// simulierten Wiedergaben (Titel hintereinander, Zeit = Summe der Songlängen).
+function pickSmartArtist(artists, plays = State.stats.plays, now = Date.now()) {
   if (!artists?.length) return null;
   if (!State.smartShuffle) return artists[Math.floor(Math.random() * artists.length)];
 
-  const now    = Date.now();
-  const recent = State.stats.plays.slice(-50);
+  const recent = plays.slice(-50);
 
   const weights = artists.map(a => {
     const base      = a.favorite ? 3 : 1;
@@ -56,28 +57,41 @@ function _nextRoundRobinArtist(list) {
   return State._rrQueue[State._rrIndex++];
 }
 
+// Round Robin für die Playlist-Erzeugung: eigene Reihenfolge (ctx.rr), Artists,
+// die nicht mehr in der Liste sind (erschöpft), werden übersprungen.
+function _nextRoundRobinCtx(list, rr) {
+  const ids = new Set(list.artists.map(a => a.id));
+  while (rr.index < rr.queue.length && !ids.has(rr.queue[rr.index].data.id)) rr.index++;
+  if (rr.index >= rr.queue.length) {
+    rr.queue = [...list.artists].sort(() => Math.random() - 0.5).map(a => ({ type: 'artist', data: a }));
+    rr.index = 0;
+  }
+  return rr.queue[rr.index++];
+}
+
 // Filter „Artist-Wiederholung nach N Tracks": Artists der letzten N Titel
-// (Queue + Verlauf) meiden — solange es noch andere Artists gibt.
-function _recentArtistIds(list) {
+// (Queue + Verlauf, neuester zuerst) meiden — solange es noch andere Artists gibt.
+function _recentArtistIds(list, recent = [...State.queue].reverse().concat(State.history).map(t => t.artistId)) {
   const limit = Math.min(list.filters?.artistRepeatLimit ?? 3, (list.artists?.length || 1) - 1);
   if (limit <= 0) return new Set();
-  const recent = [...State.queue].reverse().concat(State.history).map(t => t.artistId).filter(Boolean);
-  return new Set(recent.slice(0, limit));
+  return new Set(recent.filter(Boolean).slice(0, limit));
 }
 
 // Wählt die Quelle für den nächsten Titel: Artist, Album oder Genre.
 // Gemeinsam für Shuffle-Button und Queue — vorher war die Logik doppelt
 // vorhanden und lief auseinander (Round Robin vs. Smart Shuffle).
-function chooseSource(list, { forQueue = false } = {}) {
-  if (State.roundRobin && list.artists?.length) return _nextRoundRobinArtist(list);
+// ctx (nur Playlist-Erzeugung): eigener Verlauf/Round-Robin-Stand statt State —
+// der Live-Zustand (Queue, Verlauf, Cooldown) bleibt dann unberührt.
+function chooseSource(list, { forQueue = false, ctx = null } = {}) {
+  if (State.roundRobin && list.artists?.length) return ctx ? _nextRoundRobinCtx(list, ctx.rr) : _nextRoundRobinArtist(list);
 
   let pool = _buildPool(list);
   if (forQueue) pool = pool.filter(p => p.type !== 'genre');
   if (!pool.length) return null;
 
-  const avoid = _recentArtistIds(list);
+  const avoid = ctx ? _recentArtistIds(list, ctx.recentArtistIds) : _recentArtistIds(list);
   // Artist-Cooldown nach Round-Robin-Deaktivierung
-  if (State._artistCooldown.length) {
+  if (!ctx && State._artistCooldown.length) {
     State._artistCooldown.forEach(x => avoid.add(x.artistId));
     State._artistCooldown = State._artistCooldown
       .map(x => ({ ...x, remaining: x.remaining - 1 }))
@@ -91,7 +105,7 @@ function chooseSource(list, { forQueue = false } = {}) {
   const picked = _randomItem(pool);
   if (picked.type === 'artist' && State.smartShuffle) {
     const candidates = list.artists.filter(a => !avoid.has(a.id));
-    return { type: 'artist', data: pickSmartArtist(candidates.length ? candidates : list.artists) };
+    return { type: 'artist', data: pickSmartArtist(candidates.length ? candidates : list.artists, ctx?.plays, ctx?.now) };
   }
   return picked;
 }
@@ -107,22 +121,26 @@ function _inFlightIds() {
   return ids.filter(Boolean);
 }
 
-async function fetchTrackFor(source, list) {
+// ctx (nur Playlist-Erzeugung): eigene Kopie der Song-Sperre (ctx.lock) und der
+// schon gezogenen Titel (ctx.inFlight). Die Sperre ist dort immer aktiv, damit
+// kein Song doppelt in der Playlist landet; State.artistTrackHistory bleibt unberührt.
+async function fetchTrackFor(source, list, ctx = null) {
   const filters   = list.filters || defaultFilters();
   const blacklist = getBlacklistSet();
   if (source.type === 'genre') {
     const track = await SpotifyAPI.getRandomTrackByGenre(source.data, filters, blacklist);
     return { track, artistName: track?.artists?.[0]?.name || '—', reason: '🎸 Genre' };
   }
-  const lock = filters.noRepeat !== false;
+  const lock    = ctx ? true : filters.noRepeat !== false;
+  const lockMap = ctx ? ctx.lock : State.artistTrackHistory;
   if (source.type === 'album') {
-    const played = lock ? new Set(State.artistTrackHistory[source.data.artistId] || []) : new Set();
+    const played = lock ? new Set(lockMap[source.data.artistId] || []) : new Set();
     const track = await SpotifyAPI.getRandomTrackFromAlbum(source.data.id, source.data, blacklist, State.historyIds, State.onlyNew, played, filters);
     return { track, artistName: source.data.artistName, reason: '💿 Album' };
   }
   const artist = source.data;
   const track = await SpotifyAPI.getRandomTrack(artist.id, filters, blacklist, State.historyIds, State.onlyNew,
-    lock ? State.artistTrackHistory : {}, filters.artistRepeatLimit, _inFlightIds());
+    lock ? lockMap : {}, filters.artistRepeatLimit, ctx ? ctx.inFlight : _inFlightIds());
   const reason = State.roundRobin ? '🔁 Round Robin' : artist.favorite ? '⭐ Favorit' : State.smartShuffle ? '🧠 Smart' : '🎲 Zufall';
   return { track, artistName: artist.name, reason };
 }
