@@ -298,6 +298,20 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
     const md = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8').includes(`## [${appV}]`);
     check('L18 Release-Checkliste: CACHE_NAME, README-Badges, In-App- und CHANGELOG.md-Eintrag passen zu APP_VERSION',
       cache === `music-shuffle-v${appV}` && badge && log === appV && md, `APP_VERSION ${appV}, CACHE_NAME ${cache}, Badges ${badge}, In-App ${log}, CHANGELOG.md ${md}`);
+
+    // L20 — Automatisches Release (.github/workflows/release.yml): liest APP_VERSION und den
+    //        CHANGELOG.md-Abschnitt — für die aktuelle und jede frühere Version, ohne Nachbarabschnitte
+    const rn = require(path.join(root, '.github', 'scripts', 'release-notes.js'));
+    const versions = [...fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8').matchAll(/^## \[(\d+\.\d+\.\d+)\]/gm)].map(m => m[1]);
+    const bad = versions.filter(v => { try { const n = rn.releaseNotes(v); return !n.trim() || /^## \[|^---\s*$/m.test(n); } catch { return true; } });
+    const notes = rn.releaseNotes(appV);
+    let unknown = false; try { rn.releaseNotes('0.0.0'); } catch { unknown = true; }
+    const wf = fs.readFileSync(path.join(root, '.github', 'workflows', 'release.yml'), 'utf8');
+    const wfOk = /branches: \[main\]/.test(wf) && /contents: write/.test(wf) && /fetch-depth: 0/.test(wf)
+      && wf.includes('release-notes.js version') && wf.includes('release-notes.js notes') && wf.includes('gh release create');
+    check('L20 Auto-Release: Version + CHANGELOG-Abschnitt werden gelesen, Workflow vollständig',
+      rn.appVersion(root) === appV && notes.length > 50 && !bad.length && unknown && wfOk,
+      `v${rn.appVersion(root)}, ${notes.length} Zeichen Release-Text, ${versions.length} Abschnitte geprüft${bad.length ? ' — fehlerhaft: ' + bad.join(', ') : ''}, unbekannte Version abgelehnt ${unknown}, Workflow ${wfOk}`);
   }
 
   // L16 — Jeder in der App benutzte Übersetzungsschlüssel existiert auf Deutsch UND Englisch
