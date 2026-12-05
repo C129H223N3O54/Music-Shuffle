@@ -281,6 +281,29 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
       `1. Aufruf: ${n1} Anfragen, ${ms} ms → ${e1.status}; während Sperre: ${n2 - n1} Anfragen; nach Sperre: ${n3 - n2}; Fehler gezählt ${api.failureCount()}; Retry-After 1 h → ${h.calls.length} Anfrage, frei in ${Math.round((e4.retryAt - Date.now()) / 60000)} min`);
   }
 
+  // L24 — Cache-Lebensdauer: Songlisten pro Album 30 Tage (ändern sich praktisch nie),
+  //        Album-Listen pro Artist weiter 24 h (neue Releases)
+  {
+    const DAY = 24 * 3600e3, now = Date.now();
+    const tr = id => ({ id, name: id, uri: 'spotify:track:' + id, duration_ms: 1, artists: [{ id: 'A1', name: 'A' }] });
+    const { api, calls } = makeApi([
+      [/\/api\/tracks$/, () => resp(200, { cache: { W10: { ts: now - 10 * DAY, tracks: [tr('t10')] }, W31: { ts: now - 31 * DAY, tracks: [tr('t31')] } } })],
+      [/\/api\/cache$/, () => resp(200, { cache: { ART1: { ts: now - 2 * DAY, albums: [{ id: 'X', name: 'X', total_tracks: 1 }] } } })],
+      [/\/albums\/\w+\/tracks/, () => resp(200, { items: [tr('neu')] })],
+    ]);
+    api.setServerCacheUrl('https://sync.test');
+    await api.loadServerTrackCache();
+    const albumsLoaded = await api.loadServerCache();
+    const n0 = calls.filter(c => c.url.includes('api.spotify.com')).length;
+    const t10 = await api.getAlbumTracks('W10');
+    const n1 = calls.filter(c => c.url.includes('api.spotify.com')).length;
+    await api.getAlbumTracks('W31');
+    const n2 = calls.filter(c => c.url.includes('api.spotify.com')).length;
+    check('L24 Cache: 10 Tage alte Songliste kommt aus dem Cache (keine Spotify-Anfrage), 31 Tage alte wird neu geladen, Album-Liste von vorgestern nicht übernommen',
+      t10[0]?.id === 't10' && n1 === n0 && n2 === n1 + 1 && albumsLoaded === false,
+      `10 Tage: ${n1 - n0} Anfragen (${t10[0]?.id}), 31 Tage: ${n2 - n1} Anfrage, Album-Liste 2 Tage alt übernommen: ${albumsLoaded}`);
+  }
+
   // L11 — Login fragt die Playlist-Berechtigungen an
   {
     const { api, win } = makeApi([], { loggedIn: false });

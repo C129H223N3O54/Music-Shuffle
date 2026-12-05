@@ -30,7 +30,7 @@ Alles, was die Installation ausmacht, liegt in `/volume1/docker/music-shuffle/da
 | `stats.json` | Statistik (gespielte Titel, Shuffles) |
 | `blacklist.json` | Blacklist |
 | `track-history.json` | Gesperrte Titel pro Künstler („Keine Track-Wiederholungen“) |
-| `cache.json`, `tracks.json` | Album-/Track-Cache (24 h, darf gelöscht werden) |
+| `cache.json`, `tracks.json` | Album-Listen (24 h) und Songlisten der Alben (30 Tage) — Cache, darf gelöscht werden |
 | `config.js` | Konfiguration der App: Spotify Client ID, Redirect-URI, Sync-Adresse |
 | `.env` | `ALLOWED_USERS`, `ALLOWED_ORIGINS` (wer den Sync-Server nutzen darf) |
 

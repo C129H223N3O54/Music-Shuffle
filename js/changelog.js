@@ -26,10 +26,12 @@ const CHANGELOG = [
       de: [
         'Nach einem 429 pausieren alle Anfragen gemeinsam, danach mit größerem Abstand. Spotify verrät dem Browser die Sperrdauer nicht, deshalb wartet die App 30 s, 60 s … und schickt pro Sperre nur eine Testanfrage',
         'Längere Sperren meldet die App sofort mit Uhrzeit, statt minutenlang festzuhängen; die Playlist zeigt Pausen live an („Spotify bremst gerade, weiter in … s")',
+        'Songlisten der Alben bleiben 30 Tage im Cache statt 24 h (sie ändern sich praktisch nie) — Playlist und Shuffle müssen viel seltener bei Spotify nachfragen. Album-Listen pro Artist weiter 24 h, damit neue Releases schnell auftauchen',
       ],
       en: [
         'After a 429 all requests pause together, then continue with a larger gap. Spotify does not tell the browser how long the block lasts, so the app waits 30 s, 60 s … and sends only one probe per block',
         'Longer blocks are reported right away with a time instead of hanging for minutes; the playlist shows pauses live ("Spotify is throttling, continuing in … s")',
+        'Album track lists stay cached for 30 days instead of 24 h (they practically never change) — playlist and shuffle ask Spotify far less often. Album lists per artist stay at 24 h so new releases show up quickly',
       ],
     },
   },

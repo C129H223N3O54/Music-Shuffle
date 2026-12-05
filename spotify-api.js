@@ -18,7 +18,10 @@ const SpotifyAPI = (() => {
   const AUTH_URL    = 'https://accounts.spotify.com/authorize';
   const TOKEN_URL   = 'https://accounts.spotify.com/api/token';
   const STORAGE_KEY = 'spotify_auth';
-  const CACHE_TTL   = 24 * 60 * 60 * 1000;
+  const CACHE_TTL   = 24 * 60 * 60 * 1000;      // Album-Listen pro Artist (neue Releases)
+  // Songlisten pro Album ändern sich praktisch nie. Mit 24 h war der Cache meist leer —
+  // die Playlist für unterwegs musste fast jedes Album neu laden (→ 429).
+  const TRACK_CACHE_TTL = 30 * CACHE_TTL;
   const MIN_INTERVAL = 1000;
   const MAX_INTERVAL = 4000;   // nach 429 wird der Abstand bis hierhin gestreckt
   const RELAX_AFTER  = 120000; // ohne neues 429 danach schrittweise zurück auf MIN_INTERVAL
@@ -315,12 +318,12 @@ const SpotifyAPI = (() => {
   // ── TRACK CACHE ───────────────────────────────────────
   function _isTracksCached(albumId) {
     const c = _trackCache.get(albumId);
-    return !!(c && Date.now() - c.ts < CACHE_TTL);
+    return !!(c && Date.now() - c.ts < TRACK_CACHE_TTL);
   }
 
   async function _getCachedTracks(albumId, albumData) {
     const cached = _trackCache.get(albumId);
-    if (cached && Date.now() - cached.ts < CACHE_TTL) return cached.tracks;
+    if (cached && Date.now() - cached.ts < TRACK_CACHE_TTL) return cached.tracks;
     if (!RE_SPOTIFY_ID.test(String(albumId))) return [];
     const data = await _fetch(`/albums/${_sid(albumId)}/tracks?limit=50&market=${_userMarket}`).catch(()=>null);
     if (!data?.items?.length) return [];
@@ -340,7 +343,7 @@ const SpotifyAPI = (() => {
     if (!data?.cache) return false;
     let count = 0;
     for (const [albumId, entry] of Object.entries(data.cache)) {
-      if (RE_SPOTIFY_ID.test(albumId) && entry?.ts && Date.now() - entry.ts < CACHE_TTL && Array.isArray(entry.tracks)) {
+      if (RE_SPOTIFY_ID.test(albumId) && entry?.ts && Date.now() - entry.ts < TRACK_CACHE_TTL && Array.isArray(entry.tracks)) {
         _trackCache.set(albumId, { tracks: entry.tracks.map(_slimTrack), ts: entry.ts });
         count++;
       }
