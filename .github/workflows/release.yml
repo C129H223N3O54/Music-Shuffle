@@ -1,0 +1,49 @@
+# Legt das GitHub-Release automatisch an, sobald eine neue APP_VERSION auf main landet.
+# Tag vX.Y.Z zeigt auf den Commit, der die Version gesetzt hat (Squash-Merge des Release-PRs),
+# Text = Abschnitt aus CHANGELOG.md. Gibt es das Release schon, passiert nichts.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # volle Historie: Commit der Versionsänderung finden
+
+      - name: Version und Release-Text lesen
+        id: v
+        run: |
+          VERSION="$(node .github/scripts/release-notes.js version)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          node .github/scripts/release-notes.js notes "$VERSION" > "$RUNNER_TEMP/notes.md"
+          # Commit, der APP_VERSION auf diesen Wert gesetzt hat
+          TARGET="$(git log -1 --format=%H -S"const APP_VERSION = '$VERSION'" -- js/core.js)"
+          echo "target=${TARGET:-$GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Version v$VERSION, Target ${TARGET:-$GITHUB_SHA}"
+
+      - name: Release anlegen (falls noch nicht vorhanden)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+          TARGET: ${{ steps.v.outputs.target }}
+        run: |
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "Release v$VERSION gibt es schon — nichts zu tun."
+            exit 0
+          fi
+          # Gibt es den Tag schon (ohne Release), nutzt gh ihn; sonst wird er auf TARGET angelegt
+          gh release create "v$VERSION" --target "$TARGET" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          echo "Release v$VERSION angelegt: $(gh release view "v$VERSION" --json url --jq .url)"

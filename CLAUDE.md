@@ -21,8 +21,9 @@ node tests/run-all.js
 2. Eintrag oben in `js/changelog.js` (DE + EN) und in `CHANGELOG.md` (EN)
 3. `CACHE_NAME` in `service-worker.js`; neue Dateien in `STATIC_ASSETS`
 4. Version-Badge in `README.md` und `README_de.md`
-5. Tests grün (`L18` prüft 1–4) → Commit auf `main` (per PR) → Release-Text für `vX.Y.Z` an JEM
-6. Die NAS holt den Commit selbst (`deploy/update.sh` im Aufgabenplaner) — nichts hochladen. Nur bei Änderungen an `data/`-Formaten oder `.env` JEM Hinweise geben.
+5. Tests grün (`L18` prüft 1–4, `L20` das Auto-Release) → Commit auf `main` (per PR, Merge erst nach JEMs OK)
+6. Das GitHub-Release legt `.github/workflows/release.yml` selbst an: neue `APP_VERSION` auf `main` → Tag `vX.Y.Z` auf dem Commit, der die Version gesetzt hat, Text = Abschnitt aus `CHANGELOG.md`. Claude kann über den Sitzungs-Proxy keine Releases anlegen und Actions nicht einsehen.
+7. Die NAS holt den Commit selbst (`deploy/update.sh` im Aufgabenplaner) — nichts hochladen. Nur bei Änderungen an `data/`-Formaten oder `.env` JEM Hinweise geben.
 
 ## Deployment (NAS) — siehe `DEPLOY.md`
 - Pfad `/volume1/docker/music-shuffle` (git-Klon), Update: `sh deploy/update.sh` (Aufgabenplaner „Music Shuffle Update“, root). Kein git auf der NAS → `alpine/git`-Container.
