@@ -9,7 +9,11 @@ const CHANGELOG = [
   {
     version: '1.8.1',
     date: '2026-12-05',
-    label: { de: 'Spotify-Drosselung (429)', en: 'Spotify Rate Limits (429)' },
+    label: { de: 'Drosselung (429) + Playlist im Hintergrund', en: 'Rate Limits (429) + Background Playlist' },
+    added: {
+      de: ['Playlist für unterwegs läuft auf Wunsch im Hintergrund weiter („Im Hintergrund"): ein Chip unten rechts zeigt den Fortschritt, ein Klick darauf öffnet den Dialog wieder — die App bleibt währenddessen bedienbar'],
+      en: ['Playlist to go can keep running in the background ("Run in background"): a chip at the bottom right shows the progress, clicking it reopens the dialog — the app stays usable meanwhile'],
+    },
     fixed: {
       de: [
         'Playlist für unterwegs endete bei Spotify-Fehlern (429) nach wenigen Songs — Ladefehler zählen nicht mehr als „Artist erschöpft"',

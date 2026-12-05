@@ -70,6 +70,7 @@ const TRACKS = {
 const ALL_TRACKS = Object.values(TRACKS).flat();
 const albumOf = id => Object.keys(TRACKS).find(a => TRACKS[a].some(t => t.id === id));
 let PL_GONE = false;
+let SAVE_DELAY = 0; // U27: Speichern verzögern, damit der Durchlauf minimiert werden kann
 
 const FAKE_SDK = `
 window.__state = null;
@@ -114,6 +115,7 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     if ((m = p.match(/^\/artists\/(\w+)\/albums$/))) return json({ items: +u.searchParams.get('offset') ? [] : (CATALOG[m[1]]?.albums || []) });
     if ((m = p.match(/^\/albums\/(\w+)\/tracks$/))) return json({ items: TRACKS[m[1]] || [] });
     if (p === '/search') return json({ artists: { items: [] }, tracks: { items: [] } });
+    if (SAVE_DELAY && req.method() === 'PUT' && /^\/playlists\/\w+\/items$/.test(p)) await new Promise(r => setTimeout(r, SAVE_DELAY));
     // PL_GONE: verknüpfte Playlist gibt es nicht mehr (U24) → 404, neue bekommt PL2
     if (PL_GONE && p.startsWith('/playlists/PL1')) return json({ error: { status: 404, message: 'Not found' } }, 404);
     if (p === '/me/playlists' && req.method() === 'POST') return json({ id: PL_GONE ? 'PL2' : 'PL1' }, 201);
@@ -306,6 +308,38 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     check('U26 Verknüpfte Playlist weg (404) → neue anlegen und verknüpfen; playlistId geht mit zum Sync-Server',
       c3.join(' | ') === 'PUT /playlists/PL1/items | POST /me/playlists | PUT /playlists/PL2/items' && third.id === 'PL2' && sent?.playlistId === 'PL2' && kept === 'PL2',
       `${c3.join(' | ')}, playlistId ${third.id}, an den Sync-Server gesendet: ${sent?.playlistId}, nach Validierung: ${kept}`);
+
+    // U27 Im Hintergrund: Dialog weg, Chip zeigt Fortschritt, App bedienbar, Chip öffnet den Dialog wieder
+    {
+      SAVE_DELAY = 1500;
+      await page.click('#list-options-btn');
+      await page.click('#list-playlist-btn');
+      await page.click('#lp-start');
+      await page.waitForSelector('#lp-min:not(.hidden)', { timeout: 10000 });
+      await page.click('#lp-min');
+      const min = await page.evaluate(() => ({
+        modal: !document.getElementById('modal-list-playlist').classList.contains('hidden'),
+        chip: !document.getElementById('lp-chip').classList.contains('hidden'),
+        text: document.getElementById('lp-chip-text').textContent,
+      }));
+      // App bleibt bedienbar: Tab wechseln, während die Playlist im Hintergrund läuft
+      await page.click('.nav-tab[data-view="history"]', { timeout: 3000 });
+      const usable = await page.evaluate(() => document.getElementById('view-history').classList.contains('active') && document.getElementById('lp-chip-text').textContent.includes('/ 250'));
+      await page.waitForFunction(() => document.getElementById('lp-chip-text').textContent.includes('fertig'), null, { timeout: 15000 });
+      await page.click('#lp-chip');
+      const reopened = await page.evaluate(() => ({
+        modal: !document.getElementById('modal-list-playlist').classList.contains('hidden'),
+        chip: !document.getElementById('lp-chip').classList.contains('hidden'),
+        open: !document.getElementById('lp-open').classList.contains('hidden'),
+      }));
+      await page.click('#lp-cancel');
+      const closed = await page.evaluate(() => !document.getElementById('lp-chip').classList.contains('hidden') || !document.getElementById('modal-list-playlist').classList.contains('hidden'));
+      SAVE_DELAY = 0;
+      await page.click('.nav-tab[data-view="lists"]', { timeout: 3000 });
+      check('U27 Im Hintergrund: Dialog zu, Chip zeigt Fortschritt, wird zu „fertig", Klick öffnet den Dialog mit Ergebnis wieder',
+        !min.modal && min.chip && /Playlist: \d+ \/ 250/.test(min.text) && usable && reopened.modal && !reopened.chip && reopened.open && !closed,
+        `minimiert: Dialog ${min.modal}, Chip „${min.text}", Verlauf-Tab bedienbar während des Laufs ${usable}; wieder geöffnet: Dialog ${reopened.modal}, Chip ${reopened.chip}, Link ${reopened.open}; nach Schließen sichtbar: ${closed}`);
+    }
 
     await page.evaluate(() => {
       State.lists = State.lists.filter(l => l.id !== 'lp1');

@@ -137,48 +137,84 @@ async function saveListPlaylist(list, uris) {
   return { id: pl.id, name, created: true };
 }
 
-// ── DIALOG ────────────────────────────────────────────────────────────────────
-let _lpAbort = null; // AbortController des laufenden Durchlaufs
+// ── DIALOG + HINTERGRUND-CHIP ────────────────────────────────────────────────
+// „Im Hintergrund": Der Dialog verschwindet, die Erzeugung läuft weiter und ein Chip
+// im Toast-Stapel (unten rechts) zeigt den Fortschritt. Klick auf den Chip öffnet den
+// Dialog wieder. Die App bleibt währenddessen voll bedienbar (Tab/App muss offen bleiben).
+let _lpAbort = null;              // AbortController des laufenden Durchlaufs
+let _lpState = { phase: 'idle' }; // idle | intro | running | saving | done | error
+let _lpListId = null;             // Liste des Dialogs — bleibt, auch wenn nebenbei die aktive Liste wechselt
 
 function _lpEl(id) { return document.getElementById(id); }
+function _lpModalOpen() { return !_lpEl('modal-list-playlist').classList.contains('hidden'); }
 
-function _lpShow(state, { n = 0, total = PLAYLIST_SIZE, text = '', url = '' } = {}) {
-  const running = state === 'running' || state === 'saving';
-  _lpEl('lp-progress').classList.toggle('hidden', state === 'intro');
-  _lpEl('lp-bar-fill').style.width = `${Math.round((state === 'done' ? 1 : n / total) * 100)}%`;
+function _lpShow(phase, { n = 0, total = PLAYLIST_SIZE, text = '', url = '' } = {}) {
+  _lpState = { phase, n, total, text, url };
+  const running = phase === 'running' || phase === 'saving';
+  _lpEl('lp-progress').classList.toggle('hidden', phase === 'intro');
+  _lpEl('lp-bar-fill').style.width = `${Math.round((phase === 'done' ? 1 : n / total) * 100)}%`;
   _lpEl('lp-status').textContent = text;
-  _lpEl('lp-status').classList.toggle('lp-error', state === 'error');
+  _lpEl('lp-status').classList.toggle('lp-error', phase === 'error');
   const open = _lpEl('lp-open');
-  open.classList.toggle('hidden', state !== 'done');
+  open.classList.toggle('hidden', phase !== 'done');
   if (url) open.href = url;
-  const start = _lpEl('lp-start');
-  start.classList.toggle('hidden', running || state === 'done');
+  _lpEl('lp-start').classList.toggle('hidden', running || phase === 'done');
+  _lpEl('lp-min').classList.toggle('hidden', !running);
   const cancel = _lpEl('lp-cancel');
-  cancel.textContent = I18N.t(state === 'done' || state === 'error' ? 'btn_close' : 'btn_cancel');
-  cancel.disabled = state === 'saving'; // Speichern läuft in einem Rutsch durch
+  cancel.textContent = I18N.t(phase === 'done' || phase === 'error' ? 'btn_close' : 'btn_cancel');
+  cancel.disabled = phase === 'saving'; // Speichern läuft in einem Rutsch durch
+  _lpRenderChip();
 }
 
+function _lpRenderChip() {
+  const chip = _lpEl('lp-chip');
+  const { phase, n = 0, total = PLAYLIST_SIZE, text = '' } = _lpState;
+  const show = ['running', 'saving', 'done', 'error'].includes(phase) && !_lpModalOpen();
+  chip.classList.toggle('hidden', !show);
+  if (!show) return;
+  chip.classList.toggle('lp-chip-done', phase === 'done');
+  chip.classList.toggle('lp-chip-error', phase === 'error');
+  _lpEl('lp-chip-text').textContent = phase === 'done' ? I18N.t('lp_chip_done')
+    : phase === 'error' ? I18N.t('lp_chip_error') : I18N.t('lp_chip_running', { n, total });
+  _lpEl('lp-chip-fill').style.width = `${Math.round((phase === 'done' ? 1 : n / total) * 100)}%`;
+  chip.title = text; // aktueller Status, z.B. „Spotify bremst gerade …"
+}
+
+function _lpSetModal(open) {
+  _lpEl('modal-list-playlist').classList.toggle('hidden', !open);
+  _lpRenderChip();
+}
+
+// Listen-Menü: neuen Durchlauf für die aktive Liste vorbereiten —
+// läuft schon einer, wird der gezeigt (immer nur einer gleichzeitig).
 function openListPlaylistDialog() {
+  if (_lpAbort) { _lpSetModal(true); return; }
   const list = getActiveList();
   if (!list || !_buildPool(list).length) { showToast(I18N.t('toast_no_artists'), 'error'); return; }
-  _lpEl('modal-list-playlist').classList.remove('hidden');
-  if (_lpAbort) return; // läuft schon — nur wieder anzeigen
+  _lpListId = list.id;
   const name = listPlaylistName(list);
   _lpEl('lp-text').textContent   = I18N.t('lp_intro', { n: PLAYLIST_SIZE, list: list.name });
   _lpEl('lp-target').textContent = I18N.t(list.playlistId ? 'lp_target_update' : 'lp_target_new', { name });
   _lpEl('lp-start').textContent  = I18N.t(list.playlistId ? 'lp_btn_update' : 'lp_btn_create');
   _lpShow('intro');
+  _lpSetModal(true);
 }
+
+// Chip: Dialog mit dem aktuellen Stand wieder öffnen
+function restoreListPlaylistDialog() { _lpSetModal(true); }
+
+function minimizeListPlaylistDialog() { _lpSetModal(false); }
 
 // Abbrechen wirkt sofort — auch wenn gerade eine Anfrage auf das Ende einer
 // Spotify-Pause wartet; der Durchlauf beendet sich danach still.
 function closeListPlaylistDialog() {
   if (_lpAbort) { _lpAbort.abort(); _lpAbort = null; showToast(I18N.t('toast_lp_aborted'), 'info'); }
-  _lpEl('modal-list-playlist').classList.add('hidden');
+  _lpState = { phase: 'idle' };
+  _lpSetModal(false);
 }
 
 async function runListPlaylist() {
-  const list = getActiveList();
+  const list = State.lists.find(l => l.id === _lpListId) || getActiveList();
   if (!list || _lpAbort) return;
   const abort = _lpAbort = new AbortController();
   let done = 0;
@@ -210,7 +246,8 @@ async function runListPlaylist() {
     if (err.message === 'ABORTED' || abort.signal.aborted) {
       // Dialog ist schon zu, Hinweis kam beim Klick
     } else if (err.message === 'NOT_AUTHENTICATED') {
-      _lpEl('modal-list-playlist').classList.add('hidden');
+      _lpState = { phase: 'idle' };
+      _lpSetModal(false);
       showLoginScreen();
     } else {
       // Logins von vor v1.5.2 haben die Playlist-Berechtigung noch nicht
@@ -219,6 +256,7 @@ async function runListPlaylist() {
         : /scope|Forbidden/i.test(err.message) ? I18N.t('toast_playlist_relogin') : I18N.t('msg_error', { error: err.message });
       _lpShow('error', { text });
       _lpEl('lp-start').textContent = I18N.t('lp_btn_retry');
+      if (!_lpModalOpen()) showToast(text, 'error'); // minimiert: Fehler trotzdem sichtbar machen
     }
   } finally {
     if (_lpAbort === abort) _lpAbort = null;

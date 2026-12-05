@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.8.1] — 2026-12-05 — Spotify Rate Limits (429)
+## [1.8.1] — 2026-12-05 — Rate Limits (429) + Background Playlist
+
+### Added
+- **Playlist to go in the background** — "Run in background" hides the dialog while the playlist keeps being built; a chip in the toast stack (bottom right, above the mini player on phones) shows the progress, turns into "ready — open" or "problem — open", and reopens the dialog on click. Errors while minimized also show as a toast. The dialog remembers its list, so switching lists meanwhile does not affect "Try again".
 
 ### Fixed
 - **Playlist to go stopped after ~50 songs when Spotify answered 429** — a failed album request returned an empty track list, three such misses marked the artist as "exhausted", and the playlist ended with "that is all the list has". Loading errors now never count as a miss (`SpotifyAPI.failureCount()`); after 8 failed picks in a row or a long block the generation stops with a clear message.
@@ -23,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sync server sends JSON responses ≥ 16 KB gzip-compressed when the client accepts it — the 30-day track cache is loaded completely on app start.
 
 ### Tests
-- `L21` (throttle with 6 parallel requests), `L22` (429 without `Retry-After`: everyone pauses, doubled interval, nothing fails), `L23` (permanent 429: back-off, fail fast, one probe per block, `Retry-After` 1 h), `P5` (playlist reaches 250 songs although every 3rd album request fails), `P6` (long block: generation stops within milliseconds with the time instead of hanging), `L24` (30-day track cache, 24 h album lists), `S13` (gzip); `S1`/`S4` adjusted to the new lifetimes.
+- `L21` (throttle with 6 parallel requests), `L22` (429 without `Retry-After`: everyone pauses, doubled interval, nothing fails), `L23` (permanent 429: back-off, fail fast, one probe per block, `Retry-After` 1 h), `P5` (playlist reaches 250 songs although every 3rd album request fails), `P6` (long block: generation stops within milliseconds with the time instead of hanging), `L24` (30-day track cache, 24 h album lists), `S13` (gzip), `U27` (background run: chip, app usable, reopen); `S1`/`S4` adjusted to the new lifetimes.
 
 ---
 
