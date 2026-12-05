@@ -49,7 +49,11 @@ connect(){setTimeout(()=>(this.l.ready||[]).forEach(c=>c({device_id:'DEV1'})),20
 pause(){return Promise.resolve()}resume(){return Promise.resolve()}setVolume(){return Promise.resolve()}getCurrentState(){return Promise.resolve(null)}}};
 window.__emit=s=>(window.__p.l.player_state_changed||[]).forEach(c=>c(s));`;
 
-async function openApp(browser, albums = []) {
+// faults (Playlist-Tests P5/P6): { failEvery: n } → jeder n-te Album-Abruf scheitert mit 500,
+// { rateLimitAfter: k } → ab dem (k+1)-ten Album-Abruf 429 mit langer Sperre (Retry-After 3600, hier per
+// Expose-Header lesbar — die echte Spotify-API gibt ihn nicht frei, den Fall prüft L22/L23)
+async function openApp(browser, albums = [], faults = {}) {
+  let albumReqs = 0;
   const ctx = await browser.newContext({ serviceWorkers: 'block' });
   const page = await ctx.newPage();
   await page.route('https://sdk.scdn.co/**', r => r.fulfill({ contentType: 'application/javascript', body: FAKE_SDK }));
@@ -61,7 +65,13 @@ async function openApp(browser, albums = []) {
     if (p === '/me') return json({ id: 'kampfmade', images: [] });
     if (p === '/me/player/devices') return json({ devices: [{ id: 'DEV1', name: 'Music Shuffle', type: 'Computer', is_active: true }] });
     if ((m = p.match(/^\/artists\/(\w+)\/albums$/))) { const o = +u.searchParams.get('offset') || 0; return json({ items: (CAT[m[1]] || []).slice(o, o + 10) }); }
-    if ((m = p.match(/^\/albums\/(\w+)\/tracks$/))) return json({ items: TRACKS[m[1]] || [] });
+    if ((m = p.match(/^\/albums\/(\w+)\/tracks$/))) {
+      albumReqs++;
+      if (faults.failEvery && albumReqs % faults.failEvery === 0) return json({ error: { status: 500, message: 'Server error' } }, 500);
+      if (faults.rateLimitAfter !== undefined && albumReqs > faults.rateLimitAfter)
+        return route.fulfill({ status: 429, headers: { 'Retry-After': '3600', 'Access-Control-Expose-Headers': 'Retry-After' }, contentType: 'application/json', body: '{"error":{"status":429}}' });
+      return json({ items: TRACKS[m[1]] || [] });
+    }
     if (p === '/me/player/play') {
       const t = ALL.find(x => x.uri === JSON.parse(req.postData() || '{}').uris?.[0]);
       await route.fulfill({ status: 204, body: '' });
@@ -191,6 +201,36 @@ function analyze(seq) {
     const sm = stat(out.small);
     check('P4 Kleine Liste: Playlist endet, wenn jeder Song einmal drin ist (kein Endlos-Lauf), Zustand bleibt unverändert',
       out.small.length === 12 && sm.unique === 12 && out.unchangedAll, `${out.small.length} Titel aus 12 Songs, eindeutig ${sm.unique}, State unverändert ${out.unchangedAll}`);
+  }
+
+  // ── Playlist bei Spotify-Fehlern (v1.8.1): Ladefehler ≠ „Artist erschöpft" ──
+  {
+    const { ctx, page } = await openApp(browser, [], { failEvery: 3 });
+    const out = await page.evaluate(async () => {
+      State.roundRobin = false; State.smartShuffle = true; State.artistTrackHistory = {};
+      const f0 = SpotifyAPI.failureCount();
+      const t = await buildListPlaylistTracks(getActiveList());
+      const cnt = {}; t.forEach(x => { cnt[x.artistId] = (cnt[x.artistId] || 0) + 1; });
+      return { n: t.length, unique: new Set(t.map(x => x.id)).size, a0: cnt.A0 || 0, failures: SpotifyAPI.failureCount() - f0 };
+    });
+    await ctx.close();
+    check('P5 Playlist, obwohl jeder 3. Album-Abruf scheitert: volle 250 Songs, kein Artist fälschlich „erschöpft"',
+      out.n === 250 && out.unique === 250 && out.a0 === 12 && out.failures >= 10,
+      `${out.n} Titel, eindeutig ${out.unique}, A0 ${out.a0}× (12 Songs), ${out.failures} fehlgeschlagene Abrufe`);
+  }
+  {
+    const { ctx, page } = await openApp(browser, [], { rateLimitAfter: 25 });
+    const out = await page.evaluate(async () => {
+      State.roundRobin = false; State.smartShuffle = true; State.artistTrackHistory = {};
+      const before = JSON.stringify(State.artistTrackHistory), t0 = Date.now();
+      let err = null;
+      try { await buildListPlaylistTracks(getActiveList()); } catch (e) { err = { message: e.message, collected: e.collected, retryIn: e.retryAt - Date.now() }; }
+      return { err, ms: Date.now() - t0, wait: SpotifyAPI.rateLimitedFor(), unchanged: JSON.stringify(State.artistTrackHistory) === before };
+    });
+    await ctx.close();
+    check('P6 Lange Spotify-Sperre (429, Retry-After 1 h): Erzeugung bricht schnell mit Uhrzeit ab statt zu hängen oder zu hämmern',
+      out.err?.message === 'RATE_LIMITED' && out.err.collected > 0 && out.err.retryIn > 3500e3 && out.ms < 15000 && out.wait > 3500e3 && out.unchanged,
+      `Fehler ${out.err?.message}, ${out.err?.collected} Songs gesammelt, wieder frei in ${Math.round((out.err?.retryIn || 0) / 60000)} min, nach ${out.ms} ms, State unverändert ${out.unchanged}`);
   }
 
   await browser.close(); web.close();

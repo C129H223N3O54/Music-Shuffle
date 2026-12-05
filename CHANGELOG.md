@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.8.1] — 2026-12-05 — Spotify Rate Limits (429)
+
+### Fixed
+- **Playlist to go stopped after ~50 songs when Spotify answered 429** — a failed album request returned an empty track list, three such misses marked the artist as "exhausted", and the playlist ended with "that is all the list has". Loading errors now never count as a miss (`SpotifyAPI.failureCount()`); after 8 failed picks in a row or a long block the generation stops with a clear message.
+- **Throttle did not hold under concurrency** — `_throttle()` computed the same wait for every caller, so shuffle, queue and playlist running in parallel fired together. Every request now reserves its own time slot synchronously: at most one request per interval, app-wide.
+- **429 handling kept the block alive** — only the request that got the 429 waited; all others continued, and each retried on its own every 30 s.
+
+### Changed
+- **Shared back-off after 429** — all requests pause together, queued requests are re-queued behind the block, and the interval doubles (up to 4 s, back to 1 s after 2 min without 429).
+- **Exponential back-off without `Retry-After`** — Spotify does not send `Access-Control-Expose-Headers: Retry-After`, so browsers cannot read it (it was always the 30 s default). The app now backs off 30 s → 60 s → 120 s … (max. 15 min), sends only one probe per block, and reports blocks longer than 60 s immediately (`retryAt`) instead of waiting. A readable `Retry-After` is still used as is.
+- Playlist dialog shows pauses live ("Spotify is throttling, continuing in … s"), a long block ends with "free again around HH:MM", and Cancel reacts immediately.
+- The live shuffle retries after the block instead of every 35 s.
+
+### Tests
+- `L21` (throttle with 6 parallel requests), `L22` (429 without `Retry-After`: everyone pauses, doubled interval, nothing fails), `L23` (permanent 429: back-off, fail fast, one probe per block, `Retry-After` 1 h), `P5` (playlist reaches 250 songs although every 3rd album request fails), `P6` (long block: generation stops within milliseconds with the time instead of hanging).
+
+---
+
 ## [1.8.0] — 2026-12-04 — Playlist to Go
 
 ### Added

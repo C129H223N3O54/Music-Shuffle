@@ -395,12 +395,14 @@ function handlePlaybackError(err) {
   } else if (err.message?.includes('Rate limit')) {
     if (_rateLimitRetryTimer) return;
     showToast(I18N.t('msg_rate_limit'), 'info');
-    console.warn('[Playback] Rate limit — retry in 35s');
+    // Nicht vor Ende der Spotify-Sperre erneut versuchen (sonst nur Fehlermeldungen im 35-s-Takt)
+    const delay = Math.max(35000, SpotifyAPI.rateLimitedFor() + 1000);
+    console.warn(`[Playback] Rate limit — retry in ${Math.round(delay / 1000)}s`);
     _rateLimitRetryTimer = setTimeout(() => {
       _rateLimitRetryTimer = null;
       console.log('[Playback] Rate limit retry…');
       doShuffle();
-    }, 35000);
+    }, delay);
   } else {
     showToast(I18N.t('msg_error', { error: err.message }), 'error');
     console.error('[Playback Error]', err);
