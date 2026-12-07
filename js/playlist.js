@@ -343,6 +343,7 @@ function _lpStartPolling() {
 async function _lpPollOnce() {
   const r = await _lpApi('GET', '/api/playlist-job');
   if (r.status !== 200) return; // Server kurz weg (z.B. Update auf der NAS) → weiter fragen
+  if (r.data?.spotifyBlockedUntil) SpotifyAPI.adoptRateLimit(r.data.spotifyBlockedUntil);
   const wasActive = _lpJobActive(_lpJob);
   const job = r.data?.job || null;
   if (!_lpJobActive(job)) { clearInterval(_lpPoll); _lpPoll = null; }
@@ -363,7 +364,10 @@ function _lpApplyJob(job, { live = false } = {}) {
   _lpEl('lp-target').textContent = I18N.t(job.playlistId ? 'lp_target_update' : 'lp_target_new', { name });
   _lpEl('lp-mode').textContent = I18N.t('lp_mode_server');
   if (job.status === 'running') _lpShow('running', { n, total, text: I18N.t('lp_srv_collecting', { n, total }) });
-  else if (job.status === 'waiting') _lpShow('running', { n, total, text: I18N.t('lp_srv_waiting', { n, total, when: _lpWhen(job.waitUntil) }) });
+  else if (job.status === 'waiting') {
+    SpotifyAPI.adoptRateLimit(job.waitUntil); // die Sperre gilt für die ganze App
+    _lpShow('running', { n, total, text: I18N.t('lp_srv_waiting', { n, total, when: _lpWhen(job.waitUntil) }) });
+  }
   else if (job.status === 'saving') _lpShow('saving', { n, total, text: I18N.t('lp_saving') });
   else if (job.status === 'done') {
     let text = I18N.t('lp_done', { n, name });
@@ -389,6 +393,7 @@ async function initListPlaylist() {
   if (!Sync.url) return;
   const r = await _lpApi('GET', '/api/playlist-job');
   const job = r.status === 200 ? r.data?.job : null;
+  if (r.data?.spotifyBlockedUntil) SpotifyAPI.adoptRateLimit(r.data.spotifyBlockedUntil);
   if (job?.status === 'cancelled') { _lpApi('DELETE', '/api/playlist-job'); return; }
   if (job) { _lpApplyJob(job); if (_lpJobActive(job)) _lpStartPolling(); }
 }

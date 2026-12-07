@@ -304,6 +304,22 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
       `10 Tage: ${n1 - n0} Anfragen (${t10[0]?.id}), 31 Tage: ${n2 - n1} Anfrage, Album-Liste 2 Tage alt übernommen: ${albumsLoaded}`);
   }
 
+  // L25 — Sperrende vom Server übernehmen (v1.9.1): bis dahin keine einzige Anfrage, Vergangenes
+  //        wird ignoriert, unplausibel lange Werte auf 48 h begrenzt
+  {
+    const { api, calls } = makeApi([[/\/search/, () => resp(200, { artists: { items: [] } })]]);
+    const past = api.adoptRateLimit(Date.now() - 1000);
+    const ok = api.adoptRateLimit(Date.now() + 3600e3);
+    const e = await api.searchArtists('x').catch(err => err);
+    const n = calls.length;
+    const h2 = makeApi([]);
+    h2.api.adoptRateLimit(Date.now() + 30 * 24 * 3600e3);
+    const capped = h2.api.rateLimitedFor();
+    check('L25 Sperre vom Server übernehmen: keine Anfrage bis zum Ende, Vergangenes ignoriert, max. 48 h',
+      past === false && ok === true && e?.status === 429 && n === 0 && api.rateLimitedFor() > 3590e3 && capped <= 48 * 3600e3 && capped > 47 * 3600e3,
+      `vergangen übernommen ${past}, 1 h übernommen ${ok}, Anfrage → ${e?.status} (${n} an Spotify), Rest ${Math.round(api.rateLimitedFor() / 60000)} min, 30 Tage → ${Math.round(capped / 3600e3)} h`);
+  }
+
   // L11 — Login fragt die Playlist-Berechtigungen an
   {
     const { api, win } = makeApi([], { loggedIn: false });

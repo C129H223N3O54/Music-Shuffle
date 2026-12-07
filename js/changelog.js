@@ -10,9 +10,15 @@ const CHANGELOG = [
     version: '1.9.1',
     date: '2026-12-07',
     label: { de: 'Wartezeit mit Datum', en: 'Wait Time with Date' },
+    changed: {
+      de: ['Spotify-Sperre: Der Server kennt das genaue Ende und meldet es der App. Bis dahin fragt weder App noch Server bei Spotify nach — beim Abspielen steht da, bis wann gesperrt ist, z. B. „wieder frei morgen um 20:27 Uhr (in 21 Std. 43 Min.)", danach geht es von selbst weiter'],
+      en: ['Spotify block: the server knows the exact end and tells the app. Until then neither app nor server asks Spotify — pressing play says until when, e.g. "free again tomorrow at 20:27 (in 21 h 43 min)", then it continues on its own'],
+    },
     fixed: {
-      de: ['Playlist für unterwegs: Die Spotify-Sperre zeigte nur die Uhrzeit — bei einer 24-h-Sperre sah „weiter um 20:27 Uhr" aus wie vergangen. Jetzt mit Tag und Restzeit, z. B. „morgen um 20:27 Uhr (in 21 Std. 43 Min.)"'],
-      en: ['Playlist to go: the Spotify block only showed the time — with a 24 h block "continues at 20:27" looked like the past. Now with day and remaining time, e.g. "tomorrow at 20:27 (in 21 h 43 min)"'],
+      de: ['Playlist für unterwegs: Die Spotify-Sperre zeigte nur die Uhrzeit — bei einer 24-h-Sperre sah „weiter um 20:27 Uhr" aus wie vergangen. Jetzt mit Tag und Restzeit, z. B. „morgen um 20:27 Uhr (in 21 Std. 43 Min.)"',
+           'Während einer Spotify-Sperre kam beim Abspielen „Kein passender Track gefunden" — jetzt die Sperr-Meldung'],
+      en: ['Playlist to go: the Spotify block only showed the time — with a 24 h block "continues at 20:27" looked like the past. Now with day and remaining time, e.g. "tomorrow at 20:27 (in 21 h 43 min)"',
+           'During a Spotify block, play said "No matching track found" — now it shows the block message'],
     },
   },
   {

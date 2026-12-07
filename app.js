@@ -79,6 +79,9 @@ async function bootApp() {
   // Neue Version auf dem Server? Beim Start, alle 30 min und wenn der Tab wieder sichtbar wird
   checkForUpdate();
   setInterval(checkForUpdate, 30 * 60000);
+  // Bei einem 429 gleich den Server nach dem genauen Sperrende fragen (höchstens alle 30 s)
+  let lastBlockCheck = 0;
+  SpotifyAPI.onRateLimit(() => { if (Date.now() - lastBlockCheck > 30000) { lastBlockCheck = Date.now(); checkForUpdate(); } });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
 
   const synced = await Sync.load();

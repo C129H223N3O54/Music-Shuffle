@@ -197,6 +197,21 @@ const SpotifyAPI = (() => {
     }
   }
 
+  // Sperrende von außen übernehmen (v1.9.1): Der Sync-Server kennt es exakt (Retry-After),
+  // der Browser nicht. Bis dahin geht keine Anfrage raus — statt testweise nachzufragen.
+  // Höchstens 48 h, damit ein falscher Wert die App nicht dauerhaft lahmlegt.
+  let _onRateLimitCb = null;
+  function adoptRateLimit(until) {
+    const t = Math.min(Number(until) || 0, Date.now() + 48 * 3600e3);
+    if (t <= Date.now() || t <= _blockedUntil) return false;
+    _blockedUntil = t;
+    _epoch++; _nextSlot = 0; // wartende Anfragen hinter die Sperre einreihen
+    console.warn(`[API] Spotify-Sperre vom Server übernommen — keine Anfragen bis ${new Date(t).toLocaleString()}`);
+    return true;
+  }
+  // Wird bei jedem 429 aufgerufen — die App fragt dann den Server nach dem genauen Ende
+  function onRateLimit(cb) { _onRateLimitCb = cb; }
+
   // 429: Sperre für alle, Abstand verdoppeln. Retry-After nur, wenn lesbar (Node/Tests);
   // im Browser exponentiell. Kommen mehrere 429 aus derselben Welle (Sperre läuft schon),
   // zählen sie nur einmal.
@@ -209,6 +224,7 @@ const SpotifyAPI = (() => {
     _blockedUntil = Math.max(_blockedUntil, Date.now() + wait * 1000);
     _interval = Math.min(Math.max(_interval * 2, MIN_INTERVAL), MAX_INTERVAL);
     _relaxAt = Date.now() + wait * 1000 + RELAX_AFTER;
+    try { _onRateLimitCb?.(); } catch {}
     return wait;
   }
 
@@ -790,6 +806,7 @@ const SpotifyAPI = (() => {
     getRandomTrackByGenre, getAvailableGenres,
     setServerCacheUrl, loadServerCache, loadServerTrackCache, syncFetch,
     failureCount: () => _failures,
+    adoptRateLimit, onRateLimit,
     rateLimitedFor: () => Math.max(0, _blockedUntil - Date.now()),
   };
 

@@ -236,6 +236,8 @@ async function checkForUpdate() {
   try {
     const res = await fetch(`${base}/api/health`, { cache: 'no-store' });
     const health = res.ok ? await res.json() : null;
+    // Spotify sperrt die App? Der Server kennt das genaue Ende — bis dahin nicht nachfragen
+    if (health?.spotifyBlockedUntil) SpotifyAPI.adoptRateLimit(health.spotifyBlockedUntil);
     const newer = health?.version && /^[\d.]+$/.test(health.version) && compareVersions(health.version, APP_VERSION) > 0;
     btn.classList.toggle('hidden', !newer);
     if (newer) btn.textContent = I18N.t('msg_update_available', { v: health.version });

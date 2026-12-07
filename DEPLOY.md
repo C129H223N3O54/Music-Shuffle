@@ -217,7 +217,7 @@ docker run --rm -v /volume1/docker/music-shuffle:/git -w /git alpine/git -c safe
 | Health-Check schlägt fehl | Container startet nicht | `docker logs --tail 50 music-shuffle` |
 | „Update läuft bereits“ | Zwei Läufe gleichzeitig, oder ein abgebrochener Lauf | Wartet von selbst; eine verwaiste Sperre wird nach 60 min entfernt (`rmdir /volume1/docker/music-shuffle/.update.lock`) |
 | Playlist für unterwegs: „Server-Zugang abgelaufen“ | Spotify-Freigabe des Servers älter als 6 Monate oder in Spotify entzogen | In der App im Playlist-Dialog „Server verbinden“ |
-| Playlist für unterwegs wartet lange („Spotify bremst … weiter um …“) | Spotify sperrt die App wegen zu vieler Anfragen (429) | Nichts tun — der Server wartet die Sperre ab und macht allein weiter, auch nach einem Update/Neustart. Verlauf: `docker logs music-shuffle \| grep Job` |
+| Playlist für unterwegs wartet lange („Spotify bremst … weiter um …“) bzw. App meldet „Spotify sperrt die App gerade — wieder frei …“ | Spotify sperrt die App wegen zu vieler Anfragen (429), oft für 24 h — gilt für App und Server gemeinsam | Nichts tun — der Server kennt das Ende, fragt Spotify bis dahin nicht und macht danach allein weiter, auch nach einem Update/Neustart. Verlauf: `sudo docker logs music-shuffle 2>&1 \| grep -E "Job\|Sperre"`. Während der Sperre können neue Browser-Logins nicht geprüft werden (Sync meldet dann einen Fehler); bis 2 h alte Logins gehen weiter |
 
 ---
 

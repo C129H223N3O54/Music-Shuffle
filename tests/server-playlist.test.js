@@ -63,6 +63,7 @@ const fakeServer = http.createServer(async (q, r) => {
     return json({ error: 'unsupported_grant_type' }, 400);
   }
   if (p === '/v1/me') {
+    if (fake.meBlocked && bearer !== USER_TOKEN) return json({ error: { status: 429 } }, 429, { 'Retry-After': '3600' });
     if (bearer === USER_TOKEN || fake.valid.has(bearer)) return json({ id: 'kampfmade' });
     return json({ error: { status: 401 } }, 401);
   }
@@ -181,6 +182,7 @@ const repeats = uris => { let n = 0; uris.forEach((u, i) => { for (let k = 1; k 
     const l = { ...list('lj1', 'B'), name: 'Liste A', playlistId: 'PLX1' };
     await req('POST', '/api/playlist-job', jobBody(l, 30));
     const waiting = await waitJob(x => x?.status === 'waiting' || x?.status === 'done', 15000);
+    const healthWaiting = (await req('GET', '/api/health', undefined, {})).json;
     const j = await waitJob(x => x && x.status === 'done', 30000);
     const jobLog = fake.log.slice(logStart);
     const albumIdx = jobLog.map((e, i) => (e.path.startsWith('/v1/albums/') ? i : -1)).filter(i => i >= 0);
@@ -188,9 +190,9 @@ const repeats = uris => { let n = 0; uris.forEach((u, i) => { for (let k = 1; k 
     const gap = next ? next.t - t429 : -1;
     const after = jobLog.filter(e => e.method === 'PUT').map(e => e.method + ' ' + e.path.split('?')[0]);
     check('J3 Spotify-Sperre (429, Retry-After 2 s): Job wartet exakt („waiting" + Uhrzeit), danach fertig; zweiter Lauf überschreibt dieselbe Playlist',
-      waiting?.status === 'waiting' && waiting.waitUntil > Date.now() - 5000 && gap >= 1900 && j?.status === 'done' && j.playlistId === 'PLX1'
+      waiting?.status === 'waiting' && waiting.waitUntil > Date.now() - 5000 && Math.abs((healthWaiting?.spotifyBlockedUntil || 0) - waiting.waitUntil) < 6000 && gap >= 1900 && j?.status === 'done' && j.playlistId === 'PLX1'
         && fake.created.length === 1 && fake.playlists.PLX1.length === 30 && after.includes('PUT /v1/playlists/PLX1') && after.some(x => x.startsWith('PUT /v1/me/library')),
-      `Status beim 429: ${waiting?.status}, wartet bis ${waiting?.waitUntil ? new Date(waiting.waitUntil).toISOString().slice(11, 19) : '-'}, nächste Anfrage nach ${gap} ms, Ende ${j?.status} → ${j?.playlistId}, angelegt ${fake.created.length}, danach: ${after.join(' | ')}`);
+      `Status beim 429: ${waiting?.status}, /api/health meldet Sperre bis ${healthWaiting?.spotifyBlockedUntil ? new Date(healthWaiting.spotifyBlockedUntil).toISOString().slice(11, 19) : '-'}, wartet bis ${waiting?.waitUntil ? new Date(waiting.waitUntil).toISOString().slice(11, 19) : '-'}, nächste Anfrage nach ${gap} ms, Ende ${j?.status} → ${j?.playlistId}, angelegt ${fake.created.length}, danach: ${after.join(' | ')}`);
     fake.rateLimitAt = -1;
     await req('DELETE', '/api/playlist-job');
   }
@@ -260,6 +262,25 @@ const repeats = uris => { let n = 0; uris.forEach((u, i) => { for (let k = 1; k 
       j?.status === 'error' && j.error === 'GRANT_INVALID' && g.json?.connected === false && g.json?.invalid === true
         && del.json?.connected === false && !fs.existsSync(F('spotify-grant.json')),
       `Job ${j?.status}/${j?.error} (${j?.errorMessage}), Zugang ${JSON.stringify(g.json)}, nach Trennen ${JSON.stringify(del.json)}, Datei ${fs.existsSync(F('spotify-grant.json'))}`);
+  }
+
+  // J8 Spotify sperrt die Login-Prüfung (/v1/me → 429, Retry-After 1 h): Server merkt sich die Sperre,
+  //    fragt Spotify bis dahin nicht mehr, meldet sie unter /api/health; bestätigte Logins gelten weiter
+  {
+    fake.meBlocked = true;
+    const t2 = { Authorization: 'Bearer USER_TOKEN_two_xxxxxxxxxxxx' }, t3 = { Authorization: 'Bearer USER_TOKEN_three_xxxxxxxxxx' };
+    const first = await req('GET', '/api/lists', undefined, t2);
+    const meCalls = () => fake.log.filter(e => e.path === '/v1/me').length;
+    const m0 = meCalls();
+    const second = await req('GET', '/api/lists', undefined, t3);
+    const third = await req('GET', '/api/lists', undefined, t2);
+    const known = await req('GET', '/api/lists');   // USER_TOKEN, vorher bestätigt
+    const health = (await req('GET', '/api/health', undefined, {})).json;
+    const left = (health?.spotifyBlockedUntil || 0) - Date.now();
+    check('J8 Spotify-Sperre bei der Login-Prüfung: gemerkt (Retry-After), keine weiteren Nachfragen, /api/health meldet das Ende, bekannte Logins gehen weiter',
+      first.status === 503 && second.status === 503 && third.status === 503 && meCalls() === m0 && known.status === 200 && left > 3500e3 && left <= 3600e3,
+      `neue Tokens: ${first.status}/${second.status}/${third.status}, weitere /v1/me-Anfragen ${meCalls() - m0}, bekannter Login ${known.status}, /api/health: frei in ${Math.round(left / 60000)} min`);
+    fake.meBlocked = false;
   }
 
   await stop();

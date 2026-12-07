@@ -557,6 +557,23 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     check('U30 Nach Neuladen zeigt der Chip den laufenden Server-Job; Abbrechen bricht ihn auf dem Server ab und räumt auf',
       /Playlist: 77 \/ 250/.test(chipAfterReload) && srv.deletes === d0 + 2 && srv.job === null && /abgebrochen/.test(aborted),
       `Chip „${chipAfterReload}", DELETE ${srv.deletes - d0}×, Server-Job danach ${JSON.stringify(srv.job)}, Toast „${aborted}"`);
+
+    // U31 Server kennt eine lange Spotify-Sperre (/api/health): App übernimmt sie, fragt Spotify nicht mehr
+    //     und sagt beim Abspielen, bis wann gesperrt ist
+    const blockedUntil = Date.now() + 26 * 3600e3;
+    await page.route(`${SYNC}/api/health`, route => fulfill(route, 200, { status: 'ok', version: '0.0.1', auth: 'on', spotifyBlockedUntil: blockedUntil }));
+    await page.reload();
+    await page.waitForSelector('#app:not(.hidden)', { timeout: 10000 });
+    await page.waitForFunction(() => SpotifyAPI.rateLimitedFor() > 3600e3, null, { timeout: 5000 }).catch(() => {});
+    const adopted = await page.evaluate(() => SpotifyAPI.rateLimitedFor());
+    const r0 = requests.length;
+    await page.evaluate(() => doShuffle());
+    await page.waitForTimeout(800);
+    const spotifyCalls = requests.slice(r0).filter(r => r.url.startsWith('https://api.spotify.com')).length;
+    const toast = await page.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '));
+    check('U31 Spotify-Sperre vom Server übernommen: keine Spotify-Anfragen mehr, Meldung mit Tag und Restzeit',
+      Math.abs(adopted - 26 * 3600e3) < 60000 && spotifyCalls === 0 && /Spotify sperrt die App gerade — wieder frei (morgen|am \d\d\.\d\d\.) um \d\d:\d\d Uhr \(in 2[56] Std\. \d+ Min\.\)/.test(toast),
+      `übernommen: ${Math.round(adopted / 3600e3 * 10) / 10} h, Spotify-Anfragen beim Shuffle ${spotifyCalls}, Toast „${toast}"`);
     await context.close();
   }
 
