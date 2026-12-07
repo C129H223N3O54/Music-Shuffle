@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.9.1] — 2026-12-07 — Wait Time with Date
+
+### Fixed
+- **Playlist to go: wait time without a date** — the server waits out Spotify blocks exactly, but the app only showed the clock time. Spotify likes to block for 24 h, so "continues at 20:27" looked like it was in the past (it meant tomorrow 20:27). The dialog and chip now show day and remaining time: "today / tomorrow / on 09.12. at 20:27 (in 21 h 43 min)", "in 3 days" from 48 h on, "shortly" when it is about to continue. Same for the browser mode's long-block message.
+
+### Tests
+- `U29` extended: wait text with day + remaining time, `_lpWhen()` for 10 s / 24 h / 3 days.
+
+---
+
 ## [1.9.0] — 2026-12-07 — Playlist on the Server
 
 ### Added

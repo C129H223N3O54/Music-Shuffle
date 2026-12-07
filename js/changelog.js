@@ -7,6 +7,15 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '1.9.1',
+    date: '2026-12-07',
+    label: { de: 'Wartezeit mit Datum', en: 'Wait Time with Date' },
+    fixed: {
+      de: ['Playlist für unterwegs: Die Spotify-Sperre zeigte nur die Uhrzeit — bei einer 24-h-Sperre sah „weiter um 20:27 Uhr" aus wie vergangen. Jetzt mit Tag und Restzeit, z. B. „morgen um 20:27 Uhr (in 21 Std. 43 Min.)"'],
+      en: ['Playlist to go: the Spotify block only showed the time — with a 24 h block "continues at 20:27" looked like the past. Now with day and remaining time, e.g. "tomorrow at 20:27 (in 21 h 43 min)"'],
+    },
+  },
+  {
     version: '1.9.0',
     date: '2026-12-07',
     label: { de: 'Playlist auf dem Server', en: 'Playlist on the Server' },

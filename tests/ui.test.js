@@ -525,6 +525,8 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     const running = await page.evaluate(() => document.getElementById('lp-status').textContent);
     await page.click('#lp-min');
     await page.waitForFunction(() => /um \d\d:\d\d/.test(document.getElementById('lp-chip').title), null, { timeout: 15000 }).catch(() => {});
+    // Spotify sperrt gern 24 h — die Anzeige braucht dann den Tag, nicht nur die Uhrzeit
+    const when = await page.evaluate(() => ({ soon: _lpWhen(Date.now() + 10000), tomorrow: _lpWhen(Date.now() + 86400e3), later: _lpWhen(Date.now() + 3 * 86400e3) }));
     const waitingTitle = await page.evaluate(() => document.getElementById('lp-chip').title);
     await page.waitForFunction(() => document.getElementById('lp-chip-text').textContent.includes('fertig'), null, { timeout: 15000 }).catch(() => {});
     const done = await page.evaluate(() => ({ chip: document.getElementById('lp-chip-text').textContent, pl: getActiveList().playlistId,
@@ -534,11 +536,12 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     const delBefore = srv.deletes;
     await page.click('#lp-cancel');
     await page.waitForTimeout(500);
-    check('U29 Server-Job: Start mit Liste + Einstellungen, Fortschritt im Chip, Spotify-Pause mit Uhrzeit, fertig → Toast + playlistId, Schließen hakt ab',
+    check('U29 Server-Job: Start mit Liste + Einstellungen, Fortschritt im Chip, Spotify-Pause mit Tag + Uhrzeit + Restzeit, fertig → Toast + playlistId, Schließen hakt ab',
       srv.posted?.list?.id === 'l1' && srv.posted.size === 250 && typeof srv.posted.settings?.smartShuffle === 'boolean' && srv.posted.market === 'DE'
-        && /Sammle Songs auf dem Server: 0 \/ 250/.test(running) && /Spotify bremst, der Server macht um \d\d:\d\d Uhr weiter/.test(waitingTitle)
+        && /Sammle Songs auf dem Server: 0 \/ 250/.test(running) && /Spotify sperrt gerade, der Server macht (heute|morgen) um \d\d:\d\d Uhr \(in 1[45] Min\.\) weiter/.test(waitingTitle)
+        && when.soon === 'gleich' && /^morgen um \d\d:\d\d Uhr \(in 2[34] Std\. \d+ Min\.\)$/.test(when.tomorrow) && /^am \d\d\.\d\d\. um \d\d:\d\d Uhr \(in 3 Tagen\)$/.test(when.later)
         && /fertig/.test(done.chip) && done.pl === 'PLS1' && /erstellt \(250 Songs\)/.test(done.toast) && link.endsWith('/playlist/PLS1') && srv.deletes === delBefore + 1 && srv.job === null,
-      `Job-Start: Liste ${srv.posted?.list?.id}, ${srv.posted?.size} Songs, Markt ${srv.posted?.market}; Status „${running}"; Chip beim Warten „${waitingTitle}"; fertig: Chip „${done.chip}", playlistId ${done.pl}, Toast „${done.toast}"; Abhaken ${srv.deletes - delBefore}× → ${JSON.stringify(srv.job)}`);
+      `Job-Start: Liste ${srv.posted?.list?.id}, ${srv.posted?.size} Songs, Markt ${srv.posted?.market}; Status „${running}"; Chip beim Warten „${waitingTitle}", in 10 s „${when.soon}", in 24 h „${when.tomorrow}", in 3 Tagen „${when.later}"; fertig: Chip „${done.chip}", playlistId ${done.pl}, Toast „${done.toast}"; Abhaken ${srv.deletes - delBefore}× → ${JSON.stringify(srv.job)}`);
 
     // U30 App neu geladen, während der Server noch arbeitet: Chip zeigt den Stand; Abbrechen bricht auf dem Server ab
     srv.job = { id: 'j2', status: 'running', listId: 'l1', listName: 'Metal', size: 250, n: 77, playlistId: 'PLS1' }; srv.steps = [];
