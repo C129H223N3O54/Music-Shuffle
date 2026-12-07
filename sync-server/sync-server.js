@@ -28,6 +28,11 @@
  *    liegt neben den Daten und wird bei Updates nie überschrieben.
  *  - /api/health meldet die Version der ausgelieferten App (APP_VERSION aus
  *    js/core.js); die App bietet bei neuerer Server-Version „vX laden ↻" an.
+ *
+ * v1.9.0 — Playlist für unterwegs auf dem Server:
+ *  - Eigener Spotify-Zugang des Servers (spotify-grant.js, data/spotify-grant.json).
+ *  - Playlist-Job (playlist-job.js): führt die Playlist-Logik der App in einer
+ *    Sandbox aus, wartet Spotify-Sperren exakt ab, überlebt Neustarts.
  */
 
 'use strict';
@@ -36,6 +41,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const { createGrantStore } = require('./spotify-grant');
+const { createPlaylistJobs } = require('./playlist-job');
 
 const PORT = process.env.PORT || 3001;
 const DATA_DIR        = process.env.DATA_DIR        || '/data';
@@ -46,6 +53,8 @@ const BLACKLIST_FILE  = process.env.BLACKLIST_FILE  || path.join(DATA_DIR, 'blac
 const TRACKS_FILE     = process.env.TRACKS_FILE     || path.join(DATA_DIR, 'tracks.json');
 const HISTORY_FILE    = process.env.HISTORY_FILE    || path.join(DATA_DIR, 'track-history.json');
 const CONFIG_FILE     = process.env.CONFIG_FILE     || path.join(DATA_DIR, 'config.js');
+const GRANT_FILE      = process.env.GRANT_FILE      || path.join(DATA_DIR, 'spotify-grant.json');
+const JOB_FILE        = process.env.JOB_FILE        || path.join(DATA_DIR, 'playlist-job.json');
 
 // Web-App (optional): Ordner mit index.html, js/, icons/ … — im Container /app/web
 const WEB_DIR  = process.env.WEB_DIR ? path.resolve(process.env.WEB_DIR) : null;
@@ -67,6 +76,10 @@ const VERSION = (() => {
 const ALLOWED_USERS   = (process.env.ALLOWED_USERS || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '*').split(',').map(x => x.trim().replace(/\/+$/, '')).filter(Boolean);
 const SPOTIFY_ME_URL  = process.env.SPOTIFY_ME_URL || 'https://api.spotify.com/v1/me'; // für Tests überschreibbar
+const SPOTIFY_API_URL   = process.env.SPOTIFY_API_URL   || 'https://api.spotify.com/v1';           // Playlist-Job
+const SPOTIFY_TOKEN_URL = process.env.SPOTIFY_TOKEN_URL || 'https://accounts.spotify.com/api/token'; // Server-Zugang
+const JOB_MIN_INTERVAL  = Number(process.env.JOB_MIN_INTERVAL_MS) >= 0 && process.env.JOB_MIN_INTERVAL_MS !== undefined
+  ? Number(process.env.JOB_MIN_INTERVAL_MS) : 1500;                                                  // Tests: schneller
 const AUTH_ENABLED    = ALLOWED_USERS.length > 0;
 
 const CACHE_TTL     = 24 * 60 * 60 * 1000;   // Album-Listen pro Artist — wie im Client
@@ -175,6 +188,19 @@ function createCacheStore(file, field, slim, ttl) {
 
 const albumCache = createCacheStore(CACHE_FILE,  'albums', slimAlbum, CACHE_TTL);
 const trackCache = createCacheStore(TRACKS_FILE, 'tracks', slimTrack, TRACK_CACHE_TTL);
+
+// ── PLAYLIST FÜR UNTERWEGS AUF DEM SERVER (v1.9.0) ───────
+const grant = createGrantStore({ file: GRANT_FILE, tokenUrl: SPOTIFY_TOKEN_URL, meUrl: SPOTIFY_ME_URL, allowedUsers: ALLOWED_USERS });
+const jobs = createPlaylistJobs({
+  file: JOB_FILE, webDir: WEB_DIR || path.join(__dirname, '..'), grant, albumCache, trackCache,
+  apiBase: SPOTIFY_API_URL, minIntervalMs: JOB_MIN_INTERVAL,
+  // Neue Playlist gleich in lists.json vermerken — alle Geräte bekommen sie beim nächsten Sync
+  setListPlaylistId(listId, playlistId) {
+    const d = loadData();
+    const l = Array.isArray(d.lists) ? d.lists.find(x => x && x.id === listId) : null;
+    if (l && l.playlistId !== playlistId) { l.playlistId = playlistId; saveData({ lists: d.lists }); }
+  },
+});
 
 // ── HTTP HELPERS ──────────────────────────────────────────
 const SECURITY_HEADERS = {
@@ -445,6 +471,39 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // ── Server-Zugang zu Spotify (v1.9.0) — Tokens verlassen den Server nie
+    if (pathname === '/api/spotify/grant') {
+      if (req.method === 'GET') return sendJSON(req, res, 200, grant.status());
+      if (req.method === 'POST') {
+        const b = await readBody(req);
+        const ok = (v, re) => typeof v === 'string' && re.test(v);
+        if (!ok(b.code, /^[A-Za-z0-9._~-]{10,2048}$/) || !ok(b.codeVerifier, /^[A-Za-z0-9._~-]{43,128}$/)
+            || !ok(b.clientId, /^[A-Za-z0-9]{10,64}$/) || !ok(b.redirectUri, /^https?:\/\/[^\s]{1,300}$/)) {
+          return sendJSON(req, res, 400, { error: 'Invalid data — code, codeVerifier, clientId, redirectUri required' });
+        }
+        try { return sendJSON(req, res, 200, await grant.exchange({ ...b, requester: auth.user })); }
+        catch (err) { return sendJSON(req, res, err.code === 'WRONG_USER' ? 403 : 502, { error: err.message, code: err.code || 'TOKEN_FAILED' }); }
+      }
+      if (req.method === 'DELETE') {
+        if (jobs.active()) jobs.cancel();
+        grant.remove();
+        return sendJSON(req, res, 200, grant.status());
+      }
+    }
+
+    // ── Playlist für unterwegs als Server-Job (v1.9.0)
+    if (pathname === '/api/playlist-job') {
+      if (req.method === 'GET') return sendJSON(req, res, 200, jobs.status());
+      if (req.method === 'POST') {
+        if (!grant.status().connected) return sendJSON(req, res, 412, { error: 'Server ist nicht mit Spotify verbunden', code: 'NO_GRANT' });
+        const b = await readBody(req);
+        try { return sendJSON(req, res, 202, jobs.start(b, { user: auth.user })); }
+        catch (err) { return sendJSON(req, res, err.code === 'JOB_RUNNING' ? 409 : 400, { error: err.message, code: err.code || 'BAD_INPUT', ...jobs.status() }); }
+      }
+      // läuft → abbrechen, fertig → als gesehen abhaken
+      if (req.method === 'DELETE') return sendJSON(req, res, 200, jobs.cancel());
+    }
+
     // ── Blacklist
     if (pathname === '/api/blacklist') {
       if (req.method === 'GET') return sendJSON(req, res, 200, loadBlacklist());
@@ -470,6 +529,9 @@ server.listen(PORT, '0.0.0.0', () => {
   if (AUTH_ENABLED) console.log(`[Sync] Anmeldung aktiv — erlaubte Spotify-User: ${ALLOWED_USERS.join(', ')}`);
   else console.warn('[Sync] ⚠ WARNUNG: ALLOWED_USERS nicht gesetzt — jeder, der die URL kennt, kann Daten lesen, ändern und löschen!');
   if (ALLOWED_ORIGINS.includes('*')) console.warn('[Sync] ⚠ ALLOWED_ORIGINS nicht gesetzt — CORS für alle Webseiten offen');
+  const g = grant.status();
+  console.log(g.connected ? `[Sync] Server-Zugang zu Spotify: verbunden (${g.user})` : '[Sync] Server-Zugang zu Spotify: nicht verbunden (Playlist für unterwegs läuft dann im Browser)');
+  jobs.resume(); // angefangene Playlist nach Neustart/Update fortsetzen
 });
 
 // Letzte Sicherung: ein unerwarteter Fehler in einem Request beendet nicht den ganzen Server
@@ -477,6 +539,7 @@ process.on('unhandledRejection', err => console.error('[Sync] Unerwarteter Fehle
 
 function shutdown() {
   console.log('[Sync] Stopping...');
+  jobs.stop();
   albumCache.flush();
   trackCache.flush();
   server.close(() => process.exit(0));

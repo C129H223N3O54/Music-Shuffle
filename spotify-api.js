@@ -98,6 +98,37 @@ const SpotifyAPI = (() => {
     return true;
   }
 
+  // ── SERVER-ZUGANG (v1.9.0) ─────────────────────────────
+  // Zweite Spotify-Freigabe NUR für den Server (Playlist für unterwegs auf der NAS).
+  // Der Browser-Login bleibt unberührt: Spotify rotiert Refresh-Tokens, ein geteiltes
+  // Token würde den Browser abmelden. Code + Verifier gehen an den Server, der tauscht
+  // selbst ein — das Server-Token sieht der Browser nie.
+  const SERVER_SCOPES = 'playlist-modify-private playlist-modify-public';
+  async function startServerGrant() {
+    if (!_clientId) throw new Error('Client ID not set');
+    const { verifier, challenge } = await _pkce();
+    const state = 'srv' + _randomString(16);
+    sessionStorage.setItem('srv_pkce_verifier', verifier);
+    sessionStorage.setItem('srv_pkce_state', state);
+    const p = new URLSearchParams({ client_id: _clientId, response_type: 'code', redirect_uri: _redirectUri,
+      scope: SERVER_SCOPES, state, code_challenge_method: 'S256', code_challenge: challenge });
+    window.location.href = `${AUTH_URL}?${p}`;
+  }
+
+  // Rückkehr von der Server-Freigabe? → { code, codeVerifier, clientId, redirectUri } bzw. { error }.
+  // null, wenn es ein normaler Login-Callback ist (oder gar keiner).
+  function takeServerGrantCallback() {
+    const p = new URLSearchParams(window.location.search);
+    const state = p.get('state') || '';
+    if (!state.startsWith('srv') || (!p.get('code') && !p.get('error'))) return null;
+    const expected = sessionStorage.getItem('srv_pkce_state'), verifier = sessionStorage.getItem('srv_pkce_verifier');
+    sessionStorage.removeItem('srv_pkce_state'); sessionStorage.removeItem('srv_pkce_verifier');
+    window.history.replaceState({}, document.title, window.location.pathname);
+    if (p.get('error')) return { error: p.get('error') };
+    if (state !== expected || !verifier) return { error: 'State mismatch' };
+    return { code: p.get('code'), codeVerifier: verifier, clientId: _clientId, redirectUri: _redirectUri };
+  }
+
   // Laufenden Refresh teilen: Spotify rotiert den Refresh-Token. Zwei parallele
   // Refreshes (z.B. SDK getOAuthToken + App-Request) → der zweite schickt den
   // bereits verbrauchten Token → invalid_grant → ungewollter Logout.
@@ -249,9 +280,10 @@ const SpotifyAPI = (() => {
   let _serverCacheUrl = null;
   function setServerCacheUrl(url) { _serverCacheUrl = url ? String(url).replace(/\/+$/, '') : null; }
 
-  async function syncFetch(path, { method = 'GET', body, timeout = 3000, baseUrl } = {}) {
+  // raw: { status, data } statt nur der Daten (auch bei Fehlern) — für die Playlist-Job-API
+  async function syncFetch(path, { method = 'GET', body, timeout = 3000, baseUrl, raw = false } = {}) {
     const base = baseUrl || _serverCacheUrl;
-    if (!base) return null;
+    if (!base) return raw ? { status: 0, data: null } : null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
@@ -263,12 +295,13 @@ const SpotifyAPI = (() => {
         method, headers, signal: controller.signal,
         body: body === undefined ? undefined : JSON.stringify(body),
       });
+      if (raw) return { status: res.status, data: await res.json().catch(() => null) };
       if (res.status === 401 || res.status === 403) {
         console.warn(`[Sync] ${method} ${path} → ${res.status} (nicht berechtigt — ALLOWED_USERS am Sync-Server prüfen)`);
         return null;
       }
       return res.ok ? await res.json() : null;
-    } catch { return null; }
+    } catch { return raw ? { status: 0, data: null } : null; }
     finally { clearTimeout(timer); }
   }
 
@@ -753,6 +786,7 @@ const SpotifyAPI = (() => {
     getRandomTrack, getArtistAlbumsFull, getRandomTrackFromAlbum,
     getAlbumTracks, getArtistTrackStatus, createPlaylist,
     replacePlaylistItems, updatePlaylistDetails, savePlaylistToLibrary,
+    startServerGrant, takeServerGrantCallback,
     getRandomTrackByGenre, getAvailableGenres,
     setServerCacheUrl, loadServerCache, loadServerTrackCache, syncFetch,
     failureCount: () => _failures,

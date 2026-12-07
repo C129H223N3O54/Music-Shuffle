@@ -33,8 +33,10 @@ Alles, was die Installation ausmacht, liegt in `/volume1/docker/music-shuffle/da
 | `cache.json`, `tracks.json` | Album-Listen (24 h) und Songlisten der Alben (30 Tage) — Cache, darf gelöscht werden |
 | `config.js` | Konfiguration der App: Spotify Client ID, Redirect-URI, Sync-Adresse |
 | `.env` | `ALLOWED_USERS`, `ALLOWED_ORIGINS` (wer den Sync-Server nutzen darf) |
+| `spotify-grant.json` | Seit v1.9.0, nur nach „Server verbinden“: eigener Spotify-Zugang des Servers (Refresh-Token, nur Playlist-Rechte), Rechte `600`. **Vertraulich** — nicht weitergeben; Löschen = Server getrennt |
+| `playlist-job.json` | Seit v1.9.0: Stand der laufenden/letzten „Playlist für unterwegs“ (inkl. Zwischenstand für die Fortsetzung nach einem Neustart), darf gelöscht werden |
 
-Spotify-Tokens liegen nur im Browser, nicht auf dem Server.
+Die Login-Tokens der App liegen nur im Browser. Für die **Playlist für unterwegs auf der NAS** hat der Server seit v1.9.0 einen eigenen Zugang: In der App einmal „Server verbinden“ (Spotify fragt nach der Freigabe für Playlists). Spotify verlangt alle 6 Monate eine neue Freigabe — die App sagt Bescheid. Trennen: Datei `data/spotify-grant.json` löschen, oder in Spotify unter *Konto → Apps* den Zugriff entziehen.
 
 ---
 
@@ -214,6 +216,8 @@ docker run --rm -v /volume1/docker/music-shuffle:/git -w /git alpine/git -c safe
 | App fragt nach Client ID | `data/config.js` fehlt | Schritt 5 oben (Vorlage: `config.example.js`) |
 | Health-Check schlägt fehl | Container startet nicht | `docker logs --tail 50 music-shuffle` |
 | „Update läuft bereits“ | Zwei Läufe gleichzeitig, oder ein abgebrochener Lauf | Wartet von selbst; eine verwaiste Sperre wird nach 60 min entfernt (`rmdir /volume1/docker/music-shuffle/.update.lock`) |
+| Playlist für unterwegs: „Server-Zugang abgelaufen“ | Spotify-Freigabe des Servers älter als 6 Monate oder in Spotify entzogen | In der App im Playlist-Dialog „Server verbinden“ |
+| Playlist für unterwegs wartet lange („Spotify bremst … weiter um …“) | Spotify sperrt die App wegen zu vieler Anfragen (429) | Nichts tun — der Server wartet die Sperre ab und macht allein weiter, auch nach einem Update/Neustart. Verlauf: `docker logs music-shuffle \| grep Job` |
 
 ---
 
