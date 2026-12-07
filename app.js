@@ -42,6 +42,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   // muss ein erneuter Login möglich sein (vorher: toter Button).
   bindLoginEvents(clientId, redirectUri);
 
+  // Rückkehr von „Server verbinden" (Playlist für unterwegs auf der NAS) — eigener Ablauf,
+  // der Browser-Login bleibt dabei unverändert
+  const serverGrant = SpotifyAPI.takeServerGrantCallback();
+  if (serverGrant) {
+    if (SpotifyAPI.isLoggedIn()) { await bootApp(); await finishServerGrant(serverGrant); }
+    else showLoginScreen();
+    return;
+  }
+
   if (window.location.search.includes('code=') || window.location.search.includes('error=')) {
     try { await SpotifyAPI.handleCallback(); await bootApp(); }
     catch (err) {
@@ -101,6 +110,7 @@ async function bootApp() {
   setupMediaSession();
   if (_deferredPrompt) showInstallBanner();
   updateNotificationBtn();
+  initListPlaylist(); // läuft/lief auf dem Server eine Playlist für unterwegs?
 
 }
 
@@ -249,7 +259,8 @@ function bindAllEvents() {
   document.getElementById('duplicate-list-btn')?.addEventListener('click', () => { closeSheet(); duplicateActiveList(); });
   document.getElementById('merge-list-btn')?.addEventListener('click', () => { closeSheet(); showMergeModal(); });
   document.getElementById('list-playlist-btn')?.addEventListener('click', () => { closeSheet(); openListPlaylistDialog(); });
-  document.getElementById('lp-start')?.addEventListener('click', runListPlaylist);
+  document.getElementById('lp-start')?.addEventListener('click', startListPlaylist);
+  document.getElementById('lp-local')?.addEventListener('click', startListPlaylistLocal);
   document.getElementById('lp-cancel')?.addEventListener('click', closeListPlaylistDialog);
   document.getElementById('lp-min')?.addEventListener('click', minimizeListPlaylistDialog);
   document.getElementById('lp-chip')?.addEventListener('click', restoreListPlaylistDialog);

@@ -6,6 +6,7 @@ Self-hosted Spotify-PWA (Vanilla JS, kein Build-Schritt) von JEM. Antworten auf 
 - `index.html` lädt der Reihe nach: `i18n.js`, Spotify-SDK, `config.js`, `spotify-api.js`, `js/core.js`, `js/sync.js`, `js/player.js`, `js/shuffle.js`, `js/lists.js`, `js/playlist.js`, `js/ui.js`, `js/changelog.js`, `app.js` (Einstieg).
 - Klassische Skripte: Top-Level-Funktionen/-Konstanten sind dateiübergreifend global. Keine doppelten `const`-Namen.
 - `sync-server/sync-server.js` = Node-Server: Sync-API (`/api/*`) **und** Auslieferung der Web-App (`/music-shuffle/`, `config.js` aus `data/`). Ein Container `music-shuffle` (`Dockerfile`, `docker-compose.yml`), Port `127.0.0.1:3001`.
+- `sync-server/spotify-grant.js` = eigener Spotify-Zugang des Servers (`data/spotify-grant.json`, Refresh mit Rotation). `sync-server/playlist-job.js` = Playlist für unterwegs auf dem Server: lädt `i18n.js`, `spotify-api.js`, `js/core.js`, `js/shuffle.js`, `js/playlist.js` **unverändert** in eine vm-Sandbox (fetch ersetzt, Retry-After lesbar, LONG_BLOCK = ∞). Änderungen an diesen Dateien wirken also auch auf dem Server — Top-Level-Code dort darf kein DOM voraussetzen.
 - Laufzeitdaten + Konfiguration (`*.json`, `config.js`, `.env`) liegen in `data/` (Volume, `.gitignore`) — nie ins Repo.
 - `/api/health` meldet `APP_VERSION` aus `js/core.js`; die App zeigt bei neuerer Server-Version „vX laden ↻“.
 - Alle sichtbaren Texte über `I18N.t('key', { vars })` bzw. `data-i18n` / `data-i18n-title`; jeder Schlüssel DE **und** EN in `i18n.js`.
@@ -15,6 +16,7 @@ Self-hosted Spotify-PWA (Vanilla JS, kein Build-Schritt) von JEM. Antworten auf 
 cd tests && npm install && npx playwright install chromium   # einmalig
 node tests/run-all.js
 ```
+In der Claude-Sitzung ist der Chromium-Download gesperrt → `CHROMIUM_PATH=/usr/bin/google-chrome node tests/run-all.js`.
 
 ## Release-Checkliste
 1. `APP_VERSION` in `js/core.js`

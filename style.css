@@ -1146,6 +1146,10 @@ button { cursor: pointer; border: none; background: none; color: inherit; font-f
 
 /* Playlist für unterwegs (v1.8.0) */
 .modal-text.lp-text { margin-bottom: 8px; }
+.modal-sub.lp-mode { color: var(--accent); margin-bottom: 8px; }
+.lp-local-row { margin: -2px 0 10px; }
+.lp-link { background: none; border: none; padding: 0; color: var(--text2); font: inherit; font-size: 0.8rem; text-align: left; text-decoration: underline; cursor: pointer; }
+.lp-link:hover { color: var(--accent); }
 .lp-progress { margin: 4px 0 20px; }
 .lp-bar { height: 6px; background: var(--bg5); border-radius: 500px; overflow: hidden; }
 .lp-bar-fill { height: 100%; width: 0; background: var(--accent); border-radius: 500px; transition: width 0.3s ease; }

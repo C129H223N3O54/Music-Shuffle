@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.9.0] — 2026-12-07 — Playlist on the Server
+
+### Added
+- **Playlist to go runs on the sync server** (`sync-server/playlist-job.js`). The server loads `i18n.js`, `spotify-api.js`, `js/core.js`, `js/shuffle.js` and `js/playlist.js` unchanged into a `vm` sandbox — exactly the same selection as in the browser, no duplicated logic. Only `fetch` is replaced: Spotify requests go out for real (Node can read `Retry-After`, the browser cannot), album/track caches go straight into the server cache, tokens come from the server's own Spotify access. Base pace 1 request / 1.5 s, blocks of any length are waited out (`LONG_BLOCK = ∞`), loading errors back off (30 s … 10 min) instead of aborting.
+- **Own Spotify access for the server** (`sync-server/spotify-grant.js`, `data/spotify-grant.json`, mode `600`). "Connect server" in the dialog runs a second PKCE authorization with playlist scopes only (`state=srv…`); the app sends code + verifier, the server exchanges them itself and checks the token belongs to the same allowed user. Refresh tokens rotate with every refresh and are stored immediately; `invalid_grant` (6-month expiry or revoked) marks the access as invalid and the app asks to reconnect. Tokens never leave the server. The browser login is untouched — sharing its refresh token would log the browser out on the next rotation.
+- **Survives restarts** — progress and a checkpoint (collected tracks, lock copy, artist spacing, Round Robin order, exhausted sources) are stored in `data/playlist-job.json`; on start the server resumes where it stopped (e.g. NAS update via `deploy/update.sh`). A playlist created right before a restart is remembered, so no duplicate is created.
+- API: `GET/POST/DELETE /api/spotify/grant`, `GET/POST/DELETE /api/playlist-job` (one job at a time; DELETE cancels a running job or acknowledges a finished one). The new playlist ID is also written to `lists.json`.
+- App: dialog starts the server job when the server is connected, otherwise offers "Connect server" (or "build in the browser" as before). Polls every 3 s; the chip also shows a running or finished server job after reopening the app; Spotify pauses show the time the server continues.
+- `buildListPlaylistTracks()` got `resume` / `onCheckpoint` / `patient` options; `SpotifyAPI.startServerGrant()`, `takeServerGrantCallback()`, `syncFetch(…, { raw: true })`.
+
+### Tests
+- New suite `server-playlist.test.js` against a fake Spotify: `J1` connect (code exchanged server-side, no tokens in responses, file `600`), `J2` job end-to-end (40 songs, no duplicates, artist spacing, `playlistId` in `lists.json`), `J3` 429 with `Retry-After` waited out exactly + second run overwrites the same playlist, `J4` token rotation after 401, `J5` restart in the middle → continues at the same position, no second playlist, `J6` cancel, `J7` revoked access → `GRANT_INVALID`.
+- `U28`–`U30`: "Connect server" flow (playlist scopes only, browser login unchanged), server job with chip/pause time/done/acknowledge, reload shows a running job and cancel stops it on the server.
+
+---
+
 ## [1.8.1] — 2026-12-05 — Rate Limits (429) + Background Playlist
 
 ### Added

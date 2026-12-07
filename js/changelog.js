@@ -7,6 +7,29 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '1.9.0',
+    date: '2026-12-07',
+    label: { de: 'Playlist auf dem Server', en: 'Playlist on the Server' },
+    added: {
+      de: [
+        'Playlist für unterwegs läuft jetzt auf deiner NAS: einmal „Server verbinden", dann darf die App zu sein — der Server sammelt die Songs allein und legt die Playlist an',
+        'Spotify-Sperren (429) wartet der Server exakt ab, auch wenn sie Stunden dauern; die App zeigt, wann es weitergeht („weiter um 15:43 Uhr")',
+        'Neustart oder Update der NAS mitten in der Erstellung: Der Server macht an derselben Stelle weiter',
+        'Beim Öffnen der App zeigt der Chip unten rechts, ob gerade eine Playlist auf dem Server entsteht oder fertig ist',
+      ],
+      en: [
+        'Playlist to go now runs on your NAS: "Connect server" once and the app may be closed — the server collects the songs on its own and creates the playlist',
+        'The server waits out Spotify blocks (429) exactly, even if they last hours; the app shows when it continues ("continues at 15:43")',
+        'NAS restart or update in the middle of a run: the server continues where it left off',
+        'When the app opens, the chip at the bottom right shows whether a playlist is being built on the server or is ready',
+      ],
+    },
+    changed: {
+      de: ['Ohne Server-Verbindung (oder ohne Sync-Server) läuft die Playlist wie bisher im Browser'],
+      en: ['Without a server connection (or without a sync server) the playlist runs in the browser as before'],
+    },
+  },
+  {
     version: '1.8.1',
     date: '2026-12-05',
     label: { de: 'Drosselung (429) + Playlist im Hintergrund', en: 'Rate Limits (429) + Background Playlist' },

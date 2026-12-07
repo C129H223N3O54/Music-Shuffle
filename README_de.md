@@ -2,7 +2,7 @@
 
 > Shuffle durch deine liebsten Spotify-Artists und Genres — kein Algorithmus, nur deine Auswahl.
 
-[![Version](https://img.shields.io/badge/version-1.8.1-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.9.0-blue.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Vanilla JS](https://img.shields.io/badge/Gebaut%20mit-Vanilla%20JS-yellow)
 ![Spotify API](https://img.shields.io/badge/Spotify-Web%20API%20%2B%20SDK-1DB954)
@@ -40,7 +40,7 @@
 - **Genre-Listen** — nach Genre shufflen
 - **Kombi-Listen** — Artists, Alben und Genres in einer Liste mischen
 - Listen **duplizieren** und **zusammenführen**
-- **Playlist für unterwegs** — macht aus einer Liste eine Spotify-Playlist mit 250 Songs, fair gemischt wie beim Shuffle (Filter, Blacklist, Artist-Abstand, Song-Sperre); eine Playlist pro Liste, wird beim nächsten Mal überschrieben
+- **Playlist für unterwegs** — macht aus einer Liste eine Spotify-Playlist mit 250 Songs, fair gemischt wie beim Shuffle (Filter, Blacklist, Artist-Abstand, Song-Sperre); eine Playlist pro Liste, wird beim nächsten Mal überschrieben. Läuft auf Wunsch komplett auf dem Server (App darf zu sein, Spotify-Sperren werden abgewartet, übersteht Neustarts)
 - **Import / Export** Listen als JSON
 - **Geräteübergreifende Synchronisation** über optionalen selbst gehosteten Sync-Server
 

@@ -1,0 +1,274 @@
+// Playlist für unterwegs auf dem Server (v1.9.0): Server-Zugang (Grant), Job, 429-Warten,
+// Token-Rotation, Fortsetzen nach Neustart, Abbrechen, ungültiger Zugang.
+// Läuft gegen ein nachgebautes Spotify (Token-Endpunkt mit Rotation, Artists, Alben, Playlists).
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const { check, report } = require('./harness');
+
+const PORT = 41000 + Math.floor(Math.random() * 500), FAKE_PORT = PORT + 600;
+const BASE = `http://127.0.0.1:${PORT}`, FAKE = `http://127.0.0.1:${FAKE_PORT}`;
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-srv-playlist-'));
+const F = n => path.join(DIR, n);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const USER_TOKEN = 'USER_TOKEN_kampfmade_xxxxxxxx';
+const auth = { Authorization: `Bearer ${USER_TOKEN}` };
+
+// ── Nachgebautes Spotify ──────────────────────────────────────
+const CATALOG = {}; // artistId → [{ album, tracks }]
+for (const prefix of ['A', 'B', 'C', 'D', 'E']) {
+  for (let a = 0; a < 6; a++) {
+    const artist = `${prefix}${a}`;
+    CATALOG[artist] = Array.from({ length: 3 }, (_, k) => {
+      const id = `${artist}AL${k}`;
+      return {
+        album: { id, name: `Album ${k}`, album_type: 'album', release_date: '2020-01-01', total_tracks: 10, images: [] },
+        tracks: Array.from({ length: 10 }, (_, j) => ({ id: `${id}T${j}`, name: `${artist} Song ${k}-${j}`, uri: `spotify:track:${id}T${j}`,
+          duration_ms: 200000, track_number: j + 1, disc_number: 1, artists: [{ id: artist, name: `Artist ${artist}` }] })),
+      };
+    });
+  }
+}
+const fake = {
+  refresh: 'R1', valid: new Set(), n: 1, revoked: false,
+  log: [],              // { t, method, path, auth }
+  playlists: {},        // id → uris
+  created: [],          // Namen neu angelegter Playlists
+  delay: 0, rateLimitAt: -1, rateLimitSecs: 2, albumReqs: 0, unauthorizeOnce: false, refreshes: [],
+};
+const FAKE_TOKEN_BODY = () => { const a = `SRV_ACCESS_${fake.n}`; fake.valid.add(a); return a; };
+
+function readBody(q) { return new Promise(r => { let b = ''; q.on('data', c => b += c); q.on('end', () => r(b)); }); }
+const fakeServer = http.createServer(async (q, r) => {
+  const u = new URL(q.url, FAKE), p = u.pathname, body = await readBody(q);
+  const bearer = (q.headers.authorization || '').replace('Bearer ', '');
+  fake.log.push({ t: Date.now(), method: q.method, path: p + u.search, auth: bearer });
+  const json = (d, s = 200, h = {}) => { r.writeHead(s, { 'Content-Type': 'application/json', ...h }); r.end(d === undefined ? '' : JSON.stringify(d)); };
+
+  if (p === '/api/token') {
+    const f = new URLSearchParams(body);
+    if (f.get('grant_type') === 'authorization_code') {
+      if (f.get('code') !== 'CODE_OK_1234567890' || !f.get('code_verifier')) return json({ error: 'invalid_grant' }, 400);
+      return json({ access_token: FAKE_TOKEN_BODY(), refresh_token: fake.refresh, expires_in: 3600, scope: 'playlist-modify-private playlist-modify-public' });
+    }
+    if (f.get('grant_type') === 'refresh_token') {
+      fake.refreshes.push(f.get('refresh_token'));
+      if (fake.revoked || f.get('refresh_token') !== fake.refresh) return json({ error: 'invalid_grant', error_description: 'Refresh token revoked' }, 400);
+      fake.n++; fake.refresh = `R${fake.n}`; // Rotation: altes Refresh-Token ist ab jetzt ungültig
+      return json({ access_token: FAKE_TOKEN_BODY(), refresh_token: fake.refresh, expires_in: 3600 });
+    }
+    return json({ error: 'unsupported_grant_type' }, 400);
+  }
+  if (p === '/v1/me') {
+    if (bearer === USER_TOKEN || fake.valid.has(bearer)) return json({ id: 'kampfmade' });
+    return json({ error: { status: 401 } }, 401);
+  }
+  // Alles Weitere nur mit gültigem Server-Token
+  if (!fake.valid.has(bearer)) return json({ error: { status: 401, message: 'The access token expired' } }, 401);
+  if (fake.unauthorizeOnce && p.startsWith('/v1/albums/')) { fake.unauthorizeOnce = false; fake.valid.delete(bearer); return json({ error: { status: 401 } }, 401); }
+
+  let m;
+  if ((m = p.match(/^\/v1\/artists\/(\w+)\/albums$/))) {
+    const o = +u.searchParams.get('offset') || 0;
+    return json({ items: (CATALOG[m[1]] || []).slice(o, o + 10).map(x => x.album) });
+  }
+  if ((m = p.match(/^\/v1\/albums\/(\w+)\/tracks$/))) {
+    fake.albumReqs++;
+    if (fake.albumReqs === fake.rateLimitAt) return json({ error: { status: 429 } }, 429, { 'Retry-After': String(fake.rateLimitSecs) });
+    if (fake.delay) await sleep(fake.delay);
+    const al = Object.values(CATALOG).flat().find(x => x.album.id === m[1]);
+    return json({ items: al ? al.tracks : [] });
+  }
+  if (p === '/v1/me/playlists' && q.method === 'POST') {
+    const id = `PLX${Object.keys(fake.playlists).length + 1}`;
+    fake.playlists[id] = []; fake.created.push(JSON.parse(body).name);
+    return json({ id }, 201);
+  }
+  if ((m = p.match(/^\/v1\/playlists\/(\w+)\/items$/))) {
+    if (!fake.playlists[m[1]]) return json({ error: { status: 404 } }, 404);
+    const uris = JSON.parse(body).uris;
+    fake.playlists[m[1]] = q.method === 'PUT' ? [...uris] : [...fake.playlists[m[1]], ...uris];
+    return json({ snapshot_id: 's' });
+  }
+  if (/^\/v1\/playlists\/\w+$/.test(p) && q.method === 'PUT') return json(undefined, 200);
+  if (p === '/v1/me/library' && q.method === 'PUT') return json(undefined, 200);
+  json({ error: { status: 404 } }, 404);
+});
+
+// ── Sync-Server ──────────────────────────────────────────────
+let srv = null, srvLog = '';
+function start() {
+  const env = { ...process.env, PORT: String(PORT), DATA_DIR: DIR, WEB_DIR: path.join(__dirname, '..'),
+    DATA_FILE: F('lists.json'), STATS_FILE: F('stats.json'), CACHE_FILE: F('cache.json'), BLACKLIST_FILE: F('blacklist.json'),
+    TRACKS_FILE: F('tracks.json'), HISTORY_FILE: F('track-history.json'),
+    ALLOWED_USERS: 'kampfmade', ALLOWED_ORIGINS: 'https://shuffle.example',
+    SPOTIFY_ME_URL: `${FAKE}/v1/me`, SPOTIFY_API_URL: `${FAKE}/v1`, SPOTIFY_TOKEN_URL: `${FAKE}/api/token`, JOB_MIN_INTERVAL_MS: '0' };
+  const p = spawn(process.execPath, [path.join(__dirname, '..', 'sync-server', 'sync-server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  p.stdout.on('data', d => { srvLog += d; }); p.stderr.on('data', d => { srvLog += d; });
+  return new Promise((res, rej) => {
+    p.stdout.on('data', d => { if (String(d).includes('läuft auf Port')) res(p); });
+    p.on('exit', c => rej(new Error('Server beendet: ' + c + '\n' + srvLog)));
+    setTimeout(() => rej(new Error('Server-Start Timeout\n' + srvLog)), 8000);
+  });
+}
+const stop = async () => { srv.kill('SIGTERM'); await new Promise(r => srv.on('exit', r)); };
+const req = async (method, p, body, headers = auth) => {
+  const r = await fetch(BASE + p, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await r.text();
+  let json = null; try { json = JSON.parse(text); } catch {}
+  return { status: r.status, json, text };
+};
+async function waitJob(pred, timeout = 30000) {
+  const t0 = Date.now();
+  for (;;) {
+    const j = (await req('GET', '/api/playlist-job')).json?.job;
+    if (pred(j)) return j;
+    if (Date.now() - t0 > timeout) return j;
+    await sleep(100);
+  }
+}
+const list = (id, prefix, extra = {}) => ({ id, name: `Liste ${prefix}`, artists: Array.from({ length: 6 }, (_, i) => ({ id: `${prefix}${i}`, name: `Artist ${prefix}${i}`, images: [], genres: [] })),
+  albums: [], genres: [], filters: { noRepeat: true, artistRepeatLimit: 3 }, ...extra });
+const jobBody = (l, size) => ({ list: l, size, settings: { smartShuffle: true }, lock: {}, blacklist: [], lang: 'de', market: 'DE' });
+const artistOf = uri => uri.replace('spotify:track:', '').slice(0, 2);
+const repeats = uris => { let n = 0; uris.forEach((u, i) => { for (let k = 1; k <= 3 && i - k >= 0; k++) if (artistOf(uris[i - k]) === artistOf(u)) n++; }); return n; };
+
+(async () => {
+  await new Promise(r => fakeServer.listen(FAKE_PORT, '127.0.0.1', r));
+  srv = await start();
+
+  // J1 Server-Zugang: verbinden, Tokens bleiben auf dem Server, Datei nur für den Container-User lesbar
+  {
+    const before = await req('GET', '/api/spotify/grant');
+    const noGrantJob = await req('POST', '/api/playlist-job', jobBody(list('x', 'A'), 10));
+    const anon = await req('GET', '/api/spotify/grant', undefined, {});
+    const bad = await req('POST', '/api/spotify/grant', { code: 'x' });
+    const ok = await req('POST', '/api/spotify/grant', { code: 'CODE_OK_1234567890', codeVerifier: 'v'.repeat(64), clientId: 'abcdef0123456789abcd', redirectUri: 'https://shuffle.example/music-shuffle/' });
+    const file = F('spotify-grant.json');
+    const mode = fs.existsSync(file) ? (fs.statSync(file).mode & 0o777).toString(8) : '-';
+    const stored = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    check('J1 Server verbinden: Code wird serverseitig eingetauscht, Antwort ohne Tokens, Datei 600, ohne Zugang kein Job',
+      before.json?.connected === false && noGrantJob.status === 412 && anon.status === 401 && bad.status === 400
+        && ok.status === 200 && ok.json?.connected && ok.json?.user === 'kampfmade' && !/R1|SRV_ACCESS/.test(ok.text) && mode === '600' && stored.refreshToken === 'R1',
+      `vorher ${JSON.stringify(before.json)}, Job ohne Zugang ${noGrantJob.status}, anonym ${anon.status}, ungültig ${bad.status}, verbinden ${ok.status} ${ok.text}, Datei ${mode}`);
+  }
+
+  // J2 Job läuft komplett auf dem Server: 40 Songs, kein Song doppelt, Artist-Abstand, neue Playlist, playlistId in lists.json
+  {
+    await req('POST', '/api/lists', { lists: [list('lj1', 'A')] });
+    const s = await req('POST', '/api/playlist-job', jobBody(list('lj1', 'A'), 40));
+    const j = await waitJob(x => x && !['running', 'waiting', 'saving'].includes(x.status));
+    const uris = fake.playlists[j?.playlistId] || [];
+    const lists = (await req('GET', '/api/lists')).json.lists;
+    const status = await req('GET', '/api/playlist-job');
+    const usedServerToken = fake.log.filter(e => e.path.startsWith('/v1/albums/')).every(e => e.auth.startsWith('SRV_ACCESS_'));
+    check('J2 Job auf dem Server: 40 Songs, keiner doppelt, Artist-Abstand, Playlist angelegt, playlistId in lists.json, Status ohne Interna',
+      s.status === 202 && j?.status === 'done' && j.n === 40 && uris.length === 40 && new Set(uris).size === 40 && repeats(uris) === 0
+        && fake.created[0] === 'Music Shuffle – Liste A' && lists.find(l => l.id === 'lj1')?.playlistId === j.playlistId
+        && j.url === `https://open.spotify.com/playlist/${j.playlistId}` && !/"input"|"checkpoint"|"user"|SRV_ACCESS/.test(status.text) && usedServerToken,
+      `Start ${s.status}, Status ${j?.status} ${j?.n}/${j?.size}, ${uris.length} Songs (${new Set(uris).size} eindeutig), Artist-Wiederholungen ${repeats(uris)}, angelegt: ${fake.created.join(', ')}, lists.json playlistId ${lists.find(l => l.id === 'lj1')?.playlistId}${j?.errorMessage ? ', Fehler ' + j.errorMessage : ''}`);
+    await req('DELETE', '/api/playlist-job'); // als gesehen abhaken
+  }
+
+  // J3 429 mit Retry-After 2 s: Status „waiting" mit Uhrzeit, in der Zeit keine Anfrage, danach weiter bis fertig;
+  //    zweiter Lauf derselben Liste überschreibt die Playlist (Details + Bibliothek), keine neue
+  {
+    fake.albumReqs = 0; fake.rateLimitAt = 3;
+    const logStart = fake.log.length;
+    const l = { ...list('lj1', 'B'), name: 'Liste A', playlistId: 'PLX1' };
+    await req('POST', '/api/playlist-job', jobBody(l, 30));
+    const waiting = await waitJob(x => x?.status === 'waiting' || x?.status === 'done', 15000);
+    const j = await waitJob(x => x && x.status === 'done', 30000);
+    const jobLog = fake.log.slice(logStart);
+    const albumIdx = jobLog.map((e, i) => (e.path.startsWith('/v1/albums/') ? i : -1)).filter(i => i >= 0);
+    const t429 = jobLog[albumIdx[2]]?.t, next = jobLog.slice(albumIdx[2] + 1).find(e => e.path.startsWith('/v1/'));
+    const gap = next ? next.t - t429 : -1;
+    const after = jobLog.filter(e => e.method === 'PUT').map(e => e.method + ' ' + e.path.split('?')[0]);
+    check('J3 Spotify-Sperre (429, Retry-After 2 s): Job wartet exakt („waiting" + Uhrzeit), danach fertig; zweiter Lauf überschreibt dieselbe Playlist',
+      waiting?.status === 'waiting' && waiting.waitUntil > Date.now() - 5000 && gap >= 1900 && j?.status === 'done' && j.playlistId === 'PLX1'
+        && fake.created.length === 1 && fake.playlists.PLX1.length === 30 && after.includes('PUT /v1/playlists/PLX1') && after.some(x => x.startsWith('PUT /v1/me/library')),
+      `Status beim 429: ${waiting?.status}, wartet bis ${waiting?.waitUntil ? new Date(waiting.waitUntil).toISOString().slice(11, 19) : '-'}, nächste Anfrage nach ${gap} ms, Ende ${j?.status} → ${j?.playlistId}, angelegt ${fake.created.length}, danach: ${after.join(' | ')}`);
+    fake.rateLimitAt = -1;
+    await req('DELETE', '/api/playlist-job');
+  }
+
+  // J4 Token-Rotation: Spotify lehnt das Access-Token ab (401) → Server erneuert, speichert das NEUE
+  //    Refresh-Token (das alte ist danach ungültig), Job läuft weiter
+  {
+    const before = JSON.parse(fs.readFileSync(F('spotify-grant.json'), 'utf8')).refreshToken;
+    fake.unauthorizeOnce = true; fake.refreshes = [];
+    await req('POST', '/api/playlist-job', jobBody(list('lj4', 'C'), 20));
+    const j = await waitJob(x => x && !['running', 'waiting', 'saving'].includes(x.status));
+    const after = JSON.parse(fs.readFileSync(F('spotify-grant.json'), 'utf8')).refreshToken;
+    check('J4 Token-Rotation: nach 401 genau eine Erneuerung, neues Refresh-Token gespeichert, Job fertig',
+      j?.status === 'done' && fake.refreshes.length === 1 && fake.refreshes[0] === before && after === fake.refresh && after !== before,
+      `Status ${j?.status}, Erneuerungen mit ${fake.refreshes.join(',')}, gespeichert vorher ${before} → nachher ${after} (Spotify aktuell ${fake.refresh})`);
+    await req('DELETE', '/api/playlist-job');
+  }
+
+  // J5 Neustart mitten im Job (z.B. NAS-Update): Zwischenstand liegt in data/, Job macht an derselben Stelle weiter
+  {
+    fake.delay = 400;
+    const createdBefore = fake.created.length;
+    await req('POST', '/api/playlist-job', jobBody(list('lj5', 'D'), 50));
+    await waitJob(x => x && x.n >= 6, 30000);
+    await stop(); // SIGTERM: Server sichert den letzten Zwischenstand
+    const saved = JSON.parse(fs.readFileSync(F('playlist-job.json'), 'utf8'));
+    const firstUris = (saved.checkpoint?.tracks || []).map(t => t.uri);
+    srvLog = '';
+    srv = await start();
+    fake.delay = 0;
+    const j = await waitJob(x => x && !['running', 'waiting', 'saving'].includes(x.status), 40000);
+    const uris = fake.playlists[j?.playlistId] || [];
+    const continued = firstUris.length >= 6 && firstUris.every((u, i) => uris[i] === u);
+    check('J5 Neustart während des Jobs: Zwischenstand gesichert, Fortsetzung an derselben Stelle, keine zweite Playlist',
+      saved.status !== 'done' && firstUris.length >= 6 && j?.status === 'done' && uris.length === 50 && new Set(uris).size === 50 && continued
+        && fake.created.length === createdBefore + 1 && /Setze Playlist/.test(srvLog),
+      `gesichert: ${saved.status} mit ${firstUris.length} Songs; nach Neustart: ${j?.status} ${uris.length} Songs (${new Set(uris).size} eindeutig), Anfang übernommen ${continued}, neue Playlists ${fake.created.length - createdBefore}`);
+    await req('DELETE', '/api/playlist-job');
+  }
+
+  // J6 Abbrechen: Job steht sofort auf „cancelled", es wird keine Playlist geschrieben; zweites DELETE räumt auf
+  {
+    fake.delay = 300;
+    const createdBefore = fake.created.length, writesBefore = fake.log.filter(e => e.path.startsWith('/v1/playlists') || e.path === '/v1/me/playlists').length;
+    await req('POST', '/api/playlist-job', jobBody(list('lj6', 'E'), 40));
+    await waitJob(x => x && x.n >= 2, 15000);
+    const c = await req('DELETE', '/api/playlist-job');
+    await sleep(1500);
+    const writes = fake.log.filter(e => e.path.startsWith('/v1/playlists') || e.path === '/v1/me/playlists').length - writesBefore;
+    const still = (await req('GET', '/api/playlist-job')).json.job;
+    const cleared = await req('DELETE', '/api/playlist-job');
+    check('J6 Abbrechen: sofort „cancelled", keine Playlist geschrieben, danach aufgeräumt',
+      c.json?.job?.status === 'cancelled' && still?.status === 'cancelled' && writes === 0 && fake.created.length === createdBefore && cleared.json?.job === null,
+      `nach DELETE ${c.json?.job?.status}, 1,5 s später ${still?.status}, Playlist-Schreibzugriffe ${writes}, danach ${JSON.stringify(cleared.json)}`);
+    fake.delay = 0;
+  }
+
+  // J7 Zugang ungültig (in Spotify entzogen / nach 6 Monaten abgelaufen): Job endet mit GRANT_INVALID,
+  //    Status meldet „neu verbinden"; Trennen löscht die Datei
+  {
+    fake.revoked = true; fake.valid.clear(); // Zugang in Spotify entzogen: Tokens ungültig, Refresh → invalid_grant
+    await req('POST', '/api/playlist-job', jobBody(list('lj7', 'A', { name: 'Liste Z' }), 10));
+    const j = await waitJob(x => x && !['running', 'waiting', 'saving'].includes(x.status), 20000);
+    const g = await req('GET', '/api/spotify/grant');
+    const del = await req('DELETE', '/api/spotify/grant');
+    check('J7 Zugang entzogen: Job endet mit GRANT_INVALID, Status „invalid", Trennen löscht die Datei',
+      j?.status === 'error' && j.error === 'GRANT_INVALID' && g.json?.connected === false && g.json?.invalid === true
+        && del.json?.connected === false && !fs.existsSync(F('spotify-grant.json')),
+      `Job ${j?.status}/${j?.error} (${j?.errorMessage}), Zugang ${JSON.stringify(g.json)}, nach Trennen ${JSON.stringify(del.json)}, Datei ${fs.existsSync(F('spotify-grant.json'))}`);
+  }
+
+  await stop();
+  fakeServer.close();
+  fs.rmSync(DIR, { recursive: true, force: true });
+  process.exit(report('Playlist auf dem Server') ? 1 : 0);
+})().catch(async err => {
+  console.error('TESTFEHLER:', err, '\n--- Server-Log ---\n' + srvLog);
+  try { srv?.kill('SIGTERM'); } catch {}
+  fakeServer.close();
+  process.exit(1);
+});

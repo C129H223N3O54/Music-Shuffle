@@ -467,6 +467,96 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     await page.evaluate(() => !!navigator.serviceWorker.controller) && hitsAfter > hitsBefore, `app.js-Abrufe beim Reload: ${hitsAfter - hitsBefore}`);
   await context.close();
 
+  // ═══ Durchlauf 4: Playlist für unterwegs auf dem Server (v1.9.0) — Sync-API nachgebaut ═══
+  {
+    context = await browser.newContext({ serviceWorkers: 'block' });
+    ({ page, errors, requests } = await setupPage(context));
+    const srv = { grant: { connected: false }, job: null, posted: null, grantPost: null, deletes: 0, steps: [] };
+    const fulfill = (route, status, data) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
+    await page.route(`${SYNC}/api/spotify/grant`, route => {
+      if (route.request().method() === 'POST') { srv.grantPost = JSON.parse(route.request().postData()); srv.grant = { connected: true, user: 'kampfmade' }; }
+      return fulfill(route, 200, srv.grant);
+    });
+    await page.route(`${SYNC}/api/playlist-job`, route => {
+      const m = route.request().method();
+      if (m === 'POST') {
+        srv.posted = JSON.parse(route.request().postData());
+        srv.job = { id: 'j1', status: 'running', listId: srv.posted.list.id, listName: srv.posted.list.name, size: 250, n: 0, playlistId: null };
+        srv.steps = [{ n: 40 }, { status: 'waiting', n: 120, waitUntil: Date.now() + 15 * 60000 },
+          { status: 'done', n: 250, playlistId: 'PLS1', url: 'https://open.spotify.com/playlist/PLS1', created: true, fewer: false }];
+        return fulfill(route, 202, { job: srv.job });
+      }
+      if (m === 'DELETE') {
+        srv.deletes++;
+        srv.job = srv.job && ['running', 'waiting', 'saving'].includes(srv.job.status) ? { ...srv.job, status: 'cancelled' } : null;
+        return fulfill(route, 200, { job: srv.job });
+      }
+      if (srv.job && ['running', 'waiting'].includes(srv.job.status) && srv.steps.length) srv.job = { ...srv.job, ...srv.steps.shift() };
+      return fulfill(route, 200, { job: srv.job });
+    });
+    await page.route('https://accounts.spotify.com/authorize**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>Spotify</p>' }));
+    await page.goto(`${ORIGIN}/music-shuffle/`);
+    await page.waitForSelector('#app:not(.hidden)', { timeout: 10000 });
+    const authBefore = await page.evaluate(() => localStorage.getItem('spotify_auth'));
+
+    // U28 Server verbinden: eigene Spotify-Freigabe (nur Playlist-Rechte), Code geht an den Server, Browser-Login bleibt
+    await page.click('#list-options-btn');
+    await page.click('#list-playlist-btn');
+    await page.waitForFunction(() => document.getElementById('lp-start').textContent === 'Server verbinden', null, { timeout: 5000 });
+    const intro = await page.evaluate(() => ({ mode: document.getElementById('lp-mode').textContent, local: !document.getElementById('lp-local-row').classList.contains('hidden') }));
+    await page.click('#lp-start');
+    await page.waitForURL(/accounts\.spotify\.com\/authorize/, { timeout: 5000 });
+    const authUrl = new URL(page.url());
+    await page.goto(`${ORIGIN}/music-shuffle/?code=SRVCODE1234567&state=${authUrl.searchParams.get('state')}`);
+    await page.waitForSelector('#app:not(.hidden)', { timeout: 10000 });
+    await page.waitForFunction(() => !document.getElementById('modal-list-playlist').classList.contains('hidden'), null, { timeout: 8000 }).catch(() => {});
+    const back = await page.evaluate(() => ({ search: location.search, auth: localStorage.getItem('spotify_auth'), start: document.getElementById('lp-start').textContent,
+      mode: document.getElementById('lp-mode').textContent, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }));
+    check('U28 „Server verbinden": eigene Freigabe nur für Playlists, Code + Verifier an den Server, Browser-Login unverändert, Dialog wieder offen',
+      intro.local && /Server verbinden/.test(intro.mode) && authUrl.searchParams.get('scope') === 'playlist-modify-private playlist-modify-public'
+        && /^srv/.test(authUrl.searchParams.get('state')) && srv.grantPost?.code === 'SRVCODE1234567' && srv.grantPost.codeVerifier?.length >= 43
+        && back.search === '' && back.auth === authBefore && /Server mit Spotify verbunden/.test(back.toast) && back.start === 'Erstellen' && /NAS/.test(back.mode),
+      `Intro: „${intro.mode.slice(0, 40)}…", Browser-Button ${intro.local}; Scope ${authUrl.searchParams.get('scope')}; an Server: ${srv.grantPost ? 'Code ' + srv.grantPost.code + ', Verifier ' + srv.grantPost.codeVerifier?.length + ' Zeichen' : '—'}; zurück: URL „${back.search}", Login gleich ${back.auth === authBefore}, Button „${back.start}", Toast „${back.toast}"`);
+
+    // U29 Job auf dem Server: starten, minimieren, Chip zeigt Warten mit Uhrzeit, fertig → Toast, playlistId in der Liste, Schließen hakt ab
+    await page.click('#lp-start');
+    await page.waitForSelector('#lp-min:not(.hidden)', { timeout: 5000 });
+    await page.waitForFunction(() => /auf dem Server: \d+/.test(document.getElementById('lp-status').textContent), null, { timeout: 5000 }).catch(() => {});
+    const running = await page.evaluate(() => document.getElementById('lp-status').textContent);
+    await page.click('#lp-min');
+    await page.waitForFunction(() => /um \d\d:\d\d/.test(document.getElementById('lp-chip').title), null, { timeout: 15000 }).catch(() => {});
+    const waitingTitle = await page.evaluate(() => document.getElementById('lp-chip').title);
+    await page.waitForFunction(() => document.getElementById('lp-chip-text').textContent.includes('fertig'), null, { timeout: 15000 }).catch(() => {});
+    const done = await page.evaluate(() => ({ chip: document.getElementById('lp-chip-text').textContent, pl: getActiveList().playlistId,
+      toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }));
+    await page.click('#lp-chip');
+    const link = await page.evaluate(() => document.getElementById('lp-open').href);
+    const delBefore = srv.deletes;
+    await page.click('#lp-cancel');
+    await page.waitForTimeout(500);
+    check('U29 Server-Job: Start mit Liste + Einstellungen, Fortschritt im Chip, Spotify-Pause mit Uhrzeit, fertig → Toast + playlistId, Schließen hakt ab',
+      srv.posted?.list?.id === 'l1' && srv.posted.size === 250 && typeof srv.posted.settings?.smartShuffle === 'boolean' && srv.posted.market === 'DE'
+        && /Sammle Songs auf dem Server: 0 \/ 250/.test(running) && /Spotify bremst, der Server macht um \d\d:\d\d Uhr weiter/.test(waitingTitle)
+        && /fertig/.test(done.chip) && done.pl === 'PLS1' && /erstellt \(250 Songs\)/.test(done.toast) && link.endsWith('/playlist/PLS1') && srv.deletes === delBefore + 1 && srv.job === null,
+      `Job-Start: Liste ${srv.posted?.list?.id}, ${srv.posted?.size} Songs, Markt ${srv.posted?.market}; Status „${running}"; Chip beim Warten „${waitingTitle}"; fertig: Chip „${done.chip}", playlistId ${done.pl}, Toast „${done.toast}"; Abhaken ${srv.deletes - delBefore}× → ${JSON.stringify(srv.job)}`);
+
+    // U30 App neu geladen, während der Server noch arbeitet: Chip zeigt den Stand; Abbrechen bricht auf dem Server ab
+    srv.job = { id: 'j2', status: 'running', listId: 'l1', listName: 'Metal', size: 250, n: 77, playlistId: 'PLS1' }; srv.steps = [];
+    await page.reload();
+    await page.waitForSelector('#app:not(.hidden)', { timeout: 10000 });
+    await page.waitForFunction(() => !document.getElementById('lp-chip').classList.contains('hidden'), null, { timeout: 8000 }).catch(() => {});
+    const chipAfterReload = await page.evaluate(() => document.getElementById('lp-chip-text').textContent);
+    await page.click('#lp-chip');
+    const d0 = srv.deletes;
+    await page.click('#lp-cancel');
+    await page.waitForTimeout(800);
+    const aborted = await page.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '));
+    check('U30 Nach Neuladen zeigt der Chip den laufenden Server-Job; Abbrechen bricht ihn auf dem Server ab und räumt auf',
+      /Playlist: 77 \/ 250/.test(chipAfterReload) && srv.deletes === d0 + 2 && srv.job === null && /abgebrochen/.test(aborted),
+      `Chip „${chipAfterReload}", DELETE ${srv.deletes - d0}×, Server-Job danach ${JSON.stringify(srv.job)}, Toast „${aborted}"`);
+    await context.close();
+  }
+
   await browser.close(); web.close();
   sync.kill('SIGTERM'); await new Promise(r => sync.on('exit', r));
   try { fs.rmSync(DIR, { recursive: true, force: true }); } catch {}

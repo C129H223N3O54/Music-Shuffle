@@ -28,17 +28,25 @@ function _cloneLock(lock) {
 // Unterschiede: eigener Kontext statt State, jeder Song höchstens einmal.
 // Startpunkt der Song-Sperre ist eine Kopie der echten — die Playlist bringt also
 // zuerst Songs, die in der App noch offen sind. Die echte Sperre bleibt unverändert.
-async function buildListPlaylistTracks(list, { size = PLAYLIST_SIZE, onProgress = null, signal = null } = {}) {
+//
+// Server-Betrieb (v1.9.0, sync-server/playlist-job.js führt genau diese Funktion aus):
+//  - resume/onCheckpoint: Zwischenstand speichern und nach einem Neustart fortsetzen
+//  - patient: bei Ladefehlern nie abbrechen, sondern zunehmend länger warten
+async function buildListPlaylistTracks(list, { size = PLAYLIST_SIZE, onProgress = null, signal = null,
+                                               resume = null, onCheckpoint = null, patient = false } = {}) {
   const useLock = list.filters?.noRepeat !== false;
-  const ctx = {
-    lock: useLock ? _cloneLock(State.artistTrackHistory) : {},
-    inFlight: [],          // IDs (inkl. Versionen) aller Titel der Playlist
-    recentArtistIds: [],   // neuester zuerst — für den Artist-Abstand
-    plays: [],             // simulierte Wiedergaben für Smart Shuffle
-    now: Date.now(),
-    rr: { queue: [], index: 0 },
+  const st = resume ? _restorePlaylistState(resume) : {
+    ctx: {
+      lock: useLock ? _cloneLock(State.artistTrackHistory) : {},
+      inFlight: [],          // IDs (inkl. Versionen) aller Titel der Playlist
+      recentArtistIds: [],   // neuester zuerst — für den Artist-Abstand
+      plays: [],             // simulierte Wiedergaben für Smart Shuffle
+      now: Date.now(),
+      rr: { queue: [], index: 0 },
+    },
+    seen: new Set(), tracks: [], misses: new Map(), exhausted: new Set(),
   };
-  const seen = new Set(), tracks = [], misses = new Map(), exhausted = new Set();
+  const { ctx, seen, tracks, misses, exhausted } = st;
   let errStreak = 0, lastErr = null;
   const keyOf = s => `${s.type}:${s.type === 'genre' ? s.data : s.data.id}`;
   const view = () => ({
@@ -47,8 +55,9 @@ async function buildListPlaylistTracks(list, { size = PLAYLIST_SIZE, onProgress 
     albums:  (list.albums  || []).filter(a => !exhausted.has('album:' + a.id)),
     genres:  (list.genres  || []).filter(g => !exhausted.has('genre:' + g)),
   });
+  if (tracks.length) onProgress?.(tracks.length, size);
 
-  for (let attempt = 0; tracks.length < size && attempt < size * 4 + 50; attempt++) {
+  for (let attempt = tracks.length; tracks.length < size && attempt < size * 4 + 50; attempt++) {
     if (signal?.aborted) throw new Error('ABORTED');
     const v = view();
     if (!_buildPool(v).length) break; // alles erschöpft — die Liste gibt nicht mehr her
@@ -66,7 +75,11 @@ async function buildListPlaylistTracks(list, { size = PLAYLIST_SIZE, onProgress 
     if (!track?.uri || !ids.length || ids.some(id => seen.has(id))) {
       if (failed) {
         // Spotify hat nicht (vollständig) geantwortet — sagt nichts über die Quelle aus
-        if (++errStreak >= PLAYLIST_MAX_ERRORS || SpotifyAPI.rateLimitedFor() > 60000) {
+        errStreak++;
+        if (patient) {
+          // Server: weitermachen, aber mit wachsender Pause (30 s, 60 s … max. 10 min)
+          await _sleepUnlessAborted(Math.min(30000 * errStreak, 600000), signal);
+        } else if (errStreak >= PLAYLIST_MAX_ERRORS || SpotifyAPI.rateLimitedFor() > 60000) {
           const e = new Error(SpotifyAPI.rateLimitedFor() > 0 || lastErr?.status === 429 ? 'RATE_LIMITED' : (lastErr?.message || 'Spotify antwortet nicht'));
           e.retryAt = Date.now() + SpotifyAPI.rateLimitedFor();
           e.collected = tracks.length;
@@ -95,13 +108,44 @@ async function buildListPlaylistTracks(list, { size = PLAYLIST_SIZE, onProgress 
     // Auto-Skip wie beim Shuffle: zu kurze Titel (Intros, Skits) bleiben draußen
     if (State.autoSkip && track.duration_ms && track.duration_ms < State.autoSkipMin * 1000) continue;
 
-    tracks.push({ ...track, artistId });
+    tracks.push({ id: track.id, uri: track.uri, name: track.name, duration_ms: track.duration_ms, artistId });
     ctx.recentArtistIds.unshift(artistId);
+    if (ctx.recentArtistIds.length > 50) ctx.recentArtistIds.length = 50;
     ctx.plays.push({ artistId, ts: ctx.now });
+    if (ctx.plays.length > 60) ctx.plays.splice(0, ctx.plays.length - 60);
     ctx.now += track.duration_ms || 210000;
     onProgress?.(tracks.length, size);
+    onCheckpoint?.(_snapshotPlaylistState(st));
   }
   return tracks;
+}
+
+function _sleepUnlessAborted(ms, signal) {
+  return new Promise(resolve => {
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener?.('abort', () => { clearTimeout(t); resolve(); }, { once: true });
+  });
+}
+
+// Zwischenstand als reines JSON (Sets/Maps → Arrays) — für data/playlist-job.json
+function _snapshotPlaylistState(st) {
+  return { ctx: st.ctx, tracks: st.tracks, seen: [...st.seen], misses: [...st.misses], exhausted: [...st.exhausted] };
+}
+
+function _restorePlaylistState(s) {
+  const c = s.ctx || {};
+  return {
+    ctx: {
+      lock: _cloneLock(c.lock), inFlight: Array.isArray(c.inFlight) ? [...c.inFlight] : [],
+      recentArtistIds: Array.isArray(c.recentArtistIds) ? [...c.recentArtistIds] : [],
+      plays: Array.isArray(c.plays) ? [...c.plays] : [], now: Number(c.now) || Date.now(),
+      rr: { queue: Array.isArray(c.rr?.queue) ? c.rr.queue : [], index: Number(c.rr?.index) || 0 },
+    },
+    tracks: Array.isArray(s.tracks) ? [...s.tracks] : [],
+    seen: new Set(Array.isArray(s.seen) ? s.seen : []),
+    misses: new Map(Array.isArray(s.misses) ? s.misses : []),
+    exhausted: new Set(Array.isArray(s.exhausted) ? s.exhausted : []),
+  };
 }
 
 function listPlaylistName(list) { return `Music Shuffle – ${list.name}`; }
@@ -140,10 +184,22 @@ async function saveListPlaylist(list, uris) {
 // ── DIALOG + HINTERGRUND-CHIP ────────────────────────────────────────────────
 // „Im Hintergrund": Der Dialog verschwindet, die Erzeugung läuft weiter und ein Chip
 // im Toast-Stapel (unten rechts) zeigt den Fortschritt. Klick auf den Chip öffnet den
-// Dialog wieder. Die App bleibt währenddessen voll bedienbar (Tab/App muss offen bleiben).
-let _lpAbort = null;              // AbortController des laufenden Durchlaufs
+// Dialog wieder. Die App bleibt währenddessen voll bedienbar.
+//
+// Zwei Wege (v1.9.0):
+//  - server: Der Sync-Server erzeugt die Playlist (sync-server/playlist-job.js) — die App
+//    darf zu sein, Spotify-Sperren wartet der Server exakt ab. Braucht einmal „Server
+//    verbinden" (eigener Spotify-Zugang des Servers).
+//  - local:  wie bisher im Browser (ohne Sync-Server oder als Ausweichweg) — Tab muss offen bleiben.
+let _lpAbort = null;              // AbortController des laufenden Browser-Durchlaufs
 let _lpState = { phase: 'idle' }; // idle | intro | running | saving | done | error
 let _lpListId = null;             // Liste des Dialogs — bleibt, auch wenn nebenbei die aktive Liste wechselt
+let _lpMode = 'local';            // server | connect (Server da, aber nicht verbunden) | local
+let _lpJob = null;                // letzter bekannter Server-Job
+let _lpPoll = null;               // Intervall fürs Nachfragen beim Server
+const _lpJobActive = j => !!j && ['running', 'waiting', 'saving'].includes(j.status);
+const _lpApi = (method, path, body, timeout = 8000) => SpotifyAPI.syncFetch(path, { method, body, baseUrl: Sync.url, raw: true, timeout });
+const _lpTime = ts => new Date(ts).toLocaleTimeString(I18N.getLang() === 'de' ? 'de-DE' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
 
 function _lpEl(id) { return document.getElementById(id); }
 function _lpModalOpen() { return !_lpEl('modal-list-playlist').classList.contains('hidden'); }
@@ -159,6 +215,8 @@ function _lpShow(phase, { n = 0, total = PLAYLIST_SIZE, text = '', url = '' } = 
   open.classList.toggle('hidden', phase !== 'done');
   if (url) open.href = url;
   _lpEl('lp-start').classList.toggle('hidden', running || phase === 'done');
+  _lpEl('lp-local-row').classList.toggle('hidden', !(phase === 'intro' && _lpMode === 'connect'));
+  _lpEl('lp-mode').classList.toggle('hidden', !(_lpMode !== 'local' && (phase === 'intro' || _lpMode === 'server')));
   _lpEl('lp-min').classList.toggle('hidden', !running);
   const cancel = _lpEl('lp-cancel');
   cancel.textContent = I18N.t(phase === 'done' || phase === 'error' ? 'btn_close' : 'btn_cancel');
@@ -185,19 +243,153 @@ function _lpSetModal(open) {
   _lpRenderChip();
 }
 
-// Listen-Menü: neuen Durchlauf für die aktive Liste vorbereiten —
-// läuft schon einer, wird der gezeigt (immer nur einer gleichzeitig).
+// Listen-Menü: neuen Durchlauf für die aktive Liste vorbereiten — läuft schon einer
+// (Browser oder Server) oder ist ein Ergebnis noch nicht abgehakt, wird der gezeigt.
 function openListPlaylistDialog() {
-  if (_lpAbort) { _lpSetModal(true); return; }
+  if (_lpAbort || _lpJobActive(_lpJob) || (_lpJob && _lpState.phase !== 'idle')) { _lpSetModal(true); return; }
   const list = getActiveList();
   if (!list || !_buildPool(list).length) { showToast(I18N.t('toast_no_artists'), 'error'); return; }
   _lpListId = list.id;
   const name = listPlaylistName(list);
   _lpEl('lp-text').textContent   = I18N.t('lp_intro', { n: PLAYLIST_SIZE, list: list.name });
   _lpEl('lp-target').textContent = I18N.t(list.playlistId ? 'lp_target_update' : 'lp_target_new', { name });
-  _lpEl('lp-start').textContent  = I18N.t(list.playlistId ? 'lp_btn_update' : 'lp_btn_create');
+  _lpIntroMode(Sync.url ? undefined : null);
   _lpShow('intro');
   _lpSetModal(true);
+  if (Sync.url) {
+    // Server-Zugang abfragen; bis die Antwort da ist, bleibt „Erstellen" gesperrt
+    _lpEl('lp-start').disabled = true;
+    _lpApi('GET', '/api/spotify/grant', undefined, 5000).then(r => {
+      _lpEl('lp-start').disabled = false;
+      if (_lpState.phase !== 'intro') return;
+      _lpIntroMode(r.status === 200 ? r.data : null); // Server nicht erreichbar → im Browser
+      _lpShow('intro');
+    });
+  }
+}
+
+// grant: undefined = wird noch abgefragt, null = kein Server, sonst Status vom Server
+function _lpIntroMode(grant) {
+  const list = State.lists.find(l => l.id === _lpListId);
+  const create = I18N.t(list?.playlistId ? 'lp_btn_update' : 'lp_btn_create');
+  const mode = _lpEl('lp-mode'), start = _lpEl('lp-start');
+  if (grant === null) { _lpMode = 'local'; start.textContent = create; return; }
+  if (grant === undefined || grant.connected) {
+    _lpMode = 'server';
+    mode.textContent = I18N.t('lp_mode_server');
+    start.textContent = create;
+    return;
+  }
+  _lpMode = 'connect';
+  mode.textContent = I18N.t(grant.invalid ? 'lp_mode_invalid' : 'lp_mode_connect');
+  start.textContent = I18N.t('lp_btn_connect');
+  _lpEl('lp-local').textContent = I18N.t('lp_btn_local');
+}
+
+// „Erstellen" / „Aktualisieren" / „Server verbinden" / „Nochmal versuchen"
+function startListPlaylist() {
+  if (_lpMode === 'connect') {
+    sessionStorage.setItem('lp_reopen', '1'); // nach der Spotify-Freigabe Dialog wieder öffnen
+    SpotifyAPI.startServerGrant().catch(err => showToast(I18N.t('msg_srv_connect_failed', { error: err.message }), 'error'));
+    return;
+  }
+  if (_lpMode === 'server') return _lpStartServerJob();
+  return runListPlaylist();
+}
+
+// „Im Browser erstellen" (Server da, aber nicht verbunden)
+function startListPlaylistLocal() { _lpMode = 'local'; runListPlaylist(); }
+
+// ── Server-Job ────────────────────────────────────────────────────────────────
+async function _lpStartServerJob() {
+  const list = State.lists.find(l => l.id === _lpListId) || getActiveList();
+  if (!list) return;
+  _lpShow('running', { text: I18N.t('lp_srv_starting') });
+  if (_lpJob && !_lpJobActive(_lpJob)) await _lpApi('DELETE', '/api/playlist-job'); // altes Ergebnis abhaken
+  const r = await _lpApi('POST', '/api/playlist-job', {
+    list: JSON.parse(JSON.stringify(list)),
+    size: PLAYLIST_SIZE,
+    settings: { smartShuffle: State.smartShuffle, roundRobin: State.roundRobin, autoSkip: State.autoSkip, autoSkipMin: State.autoSkipMin },
+    lock: list.filters?.noRepeat !== false ? State.artistTrackHistory : {},
+    blacklist: State.blacklistEnabled ? State.blacklist.map(b => b.id) : [],
+    lang: I18N.getLang(),
+    market: localStorage.getItem('as_market') || 'DE',
+  }, 15000);
+  if (r.status === 202 || r.status === 409) { _lpApplyJob(r.data?.job || null); _lpStartPolling(); return; }
+  if (r.status === 412) { _lpIntroMode({ connected: false }); _lpShow('intro'); return; }
+  _lpShow('error', { text: I18N.t('msg_error', { error: r.data?.error || (r.status ? `HTTP ${r.status}` : I18N.t('lp_srv_unreachable')) }) });
+  _lpEl('lp-start').textContent = I18N.t('lp_btn_retry');
+}
+
+function _lpStartPolling() {
+  if (!_lpPoll) _lpPoll = setInterval(_lpPollOnce, 3000);
+}
+
+async function _lpPollOnce() {
+  const r = await _lpApi('GET', '/api/playlist-job');
+  if (r.status !== 200) return; // Server kurz weg (z.B. Update auf der NAS) → weiter fragen
+  const wasActive = _lpJobActive(_lpJob);
+  const job = r.data?.job || null;
+  if (!_lpJobActive(job)) { clearInterval(_lpPoll); _lpPoll = null; }
+  _lpApplyJob(job, { live: wasActive });
+}
+
+// Stand des Server-Jobs in Dialog + Chip übernehmen. live: gerade beobachteter Wechsel → Toast
+function _lpApplyJob(job, { live = false } = {}) {
+  _lpJob = job;
+  if (!job || job.status === 'cancelled') {
+    if (_lpMode === 'server' && _lpState.phase !== 'intro') { _lpState = { phase: 'idle' }; _lpSetModal(false); }
+    return;
+  }
+  _lpMode = 'server';
+  _lpListId = job.listId;
+  const total = job.size, n = job.n || 0, name = `Music Shuffle – ${job.listName}`;
+  _lpEl('lp-text').textContent = I18N.t('lp_intro', { n: total, list: job.listName });
+  _lpEl('lp-target').textContent = I18N.t(job.playlistId ? 'lp_target_update' : 'lp_target_new', { name });
+  _lpEl('lp-mode').textContent = I18N.t('lp_mode_server');
+  if (job.status === 'running') _lpShow('running', { n, total, text: I18N.t('lp_srv_collecting', { n, total }) });
+  else if (job.status === 'waiting') _lpShow('running', { n, total, text: I18N.t('lp_srv_waiting', { n, total, time: _lpTime(job.waitUntil) }) });
+  else if (job.status === 'saving') _lpShow('saving', { n, total, text: I18N.t('lp_saving') });
+  else if (job.status === 'done') {
+    let text = I18N.t('lp_done', { n, name });
+    if (job.fewer) text += ' — ' + I18N.t('lp_done_fewer');
+    _lpShow('done', { n, total, text, url: job.url });
+    // Playlist in der Liste vermerken (der Server trägt sie auch in lists.json ein)
+    const l = State.lists.find(x => x.id === job.listId);
+    if (l && job.playlistId && l.playlistId !== job.playlistId) { l.playlistId = job.playlistId; LS.save(); }
+    if (live) showToast(I18N.t(job.created ? 'msg_lp_created' : 'msg_lp_updated', { name, n }), 'success');
+  } else if (job.status === 'error') {
+    const invalid = job.error === 'GRANT_INVALID';
+    const text = invalid ? I18N.t('lp_srv_grant_invalid') : job.error === 'NO_TRACKS' ? I18N.t('lp_none')
+      : I18N.t('msg_error', { error: job.errorMessage || job.error });
+    if (invalid) _lpMode = 'connect';
+    _lpShow('error', { text });
+    _lpEl('lp-start').textContent = I18N.t(invalid ? 'lp_btn_connect' : 'lp_btn_retry');
+    if (live && !_lpModalOpen()) showToast(text, 'error');
+  }
+}
+
+// Beim Start der App: läuft auf dem Server noch eine Playlist (oder ist eine fertig)?
+async function initListPlaylist() {
+  if (!Sync.url) return;
+  const r = await _lpApi('GET', '/api/playlist-job');
+  const job = r.status === 200 ? r.data?.job : null;
+  if (job?.status === 'cancelled') { _lpApi('DELETE', '/api/playlist-job'); return; }
+  if (job) { _lpApplyJob(job); if (_lpJobActive(job)) _lpStartPolling(); }
+}
+
+// Rückkehr von „Server verbinden": Code an den Server, der tauscht ihn selbst ein
+async function finishServerGrant(g) {
+  const reopen = sessionStorage.getItem('lp_reopen');
+  sessionStorage.removeItem('lp_reopen');
+  if (g.error) { showToast(I18N.t('msg_srv_connect_failed', { error: g.error }), 'error'); return; }
+  const r = await _lpApi('POST', '/api/spotify/grant', g, 20000);
+  if (r.status === 200 && r.data?.connected) {
+    showToast(I18N.t('msg_srv_connected'), 'success');
+    if (reopen) openListPlaylistDialog();
+  } else {
+    showToast(I18N.t('msg_srv_connect_failed', { error: r.data?.error || (r.status ? `HTTP ${r.status}` : I18N.t('lp_srv_unreachable')) }), 'error');
+  }
 }
 
 // Chip: Dialog mit dem aktuellen Stand wieder öffnen
@@ -207,8 +399,17 @@ function minimizeListPlaylistDialog() { _lpSetModal(false); }
 
 // Abbrechen wirkt sofort — auch wenn gerade eine Anfrage auf das Ende einer
 // Spotify-Pause wartet; der Durchlauf beendet sich danach still.
+// Server: läuft → abbrechen, fertig → abhaken (Ergebnis bleibt sonst bis zum Abhaken stehen).
 function closeListPlaylistDialog() {
   if (_lpAbort) { _lpAbort.abort(); _lpAbort = null; showToast(I18N.t('toast_lp_aborted'), 'info'); }
+  if (_lpMode === 'server' && _lpJob) {
+    const wasActive = _lpJobActive(_lpJob);
+    _lpJob = null;
+    clearInterval(_lpPoll); _lpPoll = null;
+    // abbrechen und gleich abhaken (zweites DELETE räumt den „cancelled"-Stand weg)
+    _lpApi('DELETE', '/api/playlist-job').then(() => (wasActive ? _lpApi('DELETE', '/api/playlist-job') : null));
+    if (wasActive) showToast(I18N.t('toast_lp_aborted'), 'info');
+  }
   _lpState = { phase: 'idle' };
   _lpSetModal(false);
 }
