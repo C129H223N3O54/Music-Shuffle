@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.9.1] — 2026-12-07 — Wait Time with Date
+
+### Changed
+- **No more probing during a known Spotify block** — the server can read Spotify's `Retry-After` (the browser can't, Spotify doesn't expose the header via CORS). It now remembers the block end (from the playlist job and from 429s on the login check), stops asking Spotify until then — including the login check; logins verified within the last 2 h stay valid — and reports it as `spotifyBlockedUntil` in `/api/health` and the job status. The app adopts that end time (`SpotifyAPI.adoptRateLimit`, capped at 48 h): no requests to Spotify until then. On a 429 it asks the server right away (at most every 30 s). Pressing play during a long block says until when: "Spotify is blocking the app — free again tomorrow at 20:27 (in 21 h 43 min)", and retries after the block ends.
+
+### Fixed
+- **"No matching track found" during a Spotify block** — some lookups swallow the 429; shuffle now shows the block message instead and retries after the block.
+- **Playlist to go: wait time without a date** — the server waits out Spotify blocks exactly, but the app only showed the clock time. Spotify likes to block for 24 h, so "continues at 20:27" looked like it was in the past (it meant tomorrow 20:27). The dialog and chip now show day and remaining time: "today / tomorrow / on 09.12. at 20:27 (in 21 h 43 min)", "in 3 days" from 48 h on, "shortly" when it is about to continue. Same for the browser mode's long-block message.
+
+### Tests
+- `U29` extended: wait text with day + remaining time, `_lpWhen()` for 10 s / 24 h / 3 days.
+- `L25` adopting the block end: no request until then, past values ignored, capped at 48 h.
+- `J3` extended: `/api/health` reports the job's block end. `J8` 429 on the login check: block remembered, no further `/v1/me` calls, `/api/health` reports the end, verified logins keep working.
+- `U31` app adopts a 26 h block from `/api/health`: shuffle sends no Spotify request and shows day + remaining time.
+
+---
+
 ## [1.9.0] — 2026-12-07 — Playlist on the Server
 
 ### Added

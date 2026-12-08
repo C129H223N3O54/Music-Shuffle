@@ -161,7 +161,12 @@ async function doShuffle() {
       if (State.shuffleLog.length > 20) State.shuffleLog.pop();
     }
 
-    if (!track) { showToast(I18N.t('toast_no_track'), 'info'); return; }
+    if (!track) {
+      // Kein Track, weil Spotify gerade sperrt (manche Suchen fangen den 429 ab)? Dann die
+      // Sperr-Meldung mit Ende zeigen und danach neu versuchen — nicht „kein Track gefunden“
+      if (SpotifyAPI.rateLimitedFor() > 0) { handlePlaybackError(new Error('Rate limit')); return; }
+      showToast(I18N.t('toast_no_track'), 'info'); return;
+    }
     if (State.autoSkip && track.duration_ms && track.duration_ms < State.autoSkipMin * 1000) {
       showToast(I18N.t('msg_autoskip', { s: Math.round(track.duration_ms / 1000) }), 'info');
       setTimeout(() => doShuffle(), 500); return;
@@ -394,7 +399,9 @@ function handlePlaybackError(err) {
     showToast(I18N.t('toast_device_none'), 'error');
   } else if (err.message?.includes('Rate limit')) {
     if (_rateLimitRetryTimer) return;
-    showToast(I18N.t('msg_rate_limit'), 'info');
+    // Lange Sperre bekannt (vom Server übernommen)? Dann sagen, bis wann
+    const blocked = SpotifyAPI.rateLimitedFor();
+    showToast(blocked > 60000 ? I18N.t('msg_rate_limit_until', { when: _lpWhen(Date.now() + blocked) }) : I18N.t('msg_rate_limit'), 'info');
     // Nicht vor Ende der Spotify-Sperre erneut versuchen (sonst nur Fehlermeldungen im 35-s-Takt)
     const delay = Math.max(35000, SpotifyAPI.rateLimitedFor() + 1000);
     console.warn(`[Playback] Rate limit — retry in ${Math.round(delay / 1000)}s`);

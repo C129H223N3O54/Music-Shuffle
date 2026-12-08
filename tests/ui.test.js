@@ -525,6 +525,8 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     const running = await page.evaluate(() => document.getElementById('lp-status').textContent);
     await page.click('#lp-min');
     await page.waitForFunction(() => /um \d\d:\d\d/.test(document.getElementById('lp-chip').title), null, { timeout: 15000 }).catch(() => {});
+    // Spotify sperrt gern 24 h — die Anzeige braucht dann den Tag, nicht nur die Uhrzeit
+    const when = await page.evaluate(() => ({ soon: _lpWhen(Date.now() + 10000), tomorrow: _lpWhen(Date.now() + 86400e3), later: _lpWhen(Date.now() + 3 * 86400e3) }));
     const waitingTitle = await page.evaluate(() => document.getElementById('lp-chip').title);
     await page.waitForFunction(() => document.getElementById('lp-chip-text').textContent.includes('fertig'), null, { timeout: 15000 }).catch(() => {});
     const done = await page.evaluate(() => ({ chip: document.getElementById('lp-chip-text').textContent, pl: getActiveList().playlistId,
@@ -534,11 +536,12 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     const delBefore = srv.deletes;
     await page.click('#lp-cancel');
     await page.waitForTimeout(500);
-    check('U29 Server-Job: Start mit Liste + Einstellungen, Fortschritt im Chip, Spotify-Pause mit Uhrzeit, fertig → Toast + playlistId, Schließen hakt ab',
+    check('U29 Server-Job: Start mit Liste + Einstellungen, Fortschritt im Chip, Spotify-Pause mit Tag + Uhrzeit + Restzeit, fertig → Toast + playlistId, Schließen hakt ab',
       srv.posted?.list?.id === 'l1' && srv.posted.size === 250 && typeof srv.posted.settings?.smartShuffle === 'boolean' && srv.posted.market === 'DE'
-        && /Sammle Songs auf dem Server: 0 \/ 250/.test(running) && /Spotify bremst, der Server macht um \d\d:\d\d Uhr weiter/.test(waitingTitle)
+        && /Sammle Songs auf dem Server: 0 \/ 250/.test(running) && /Spotify sperrt gerade, der Server macht (heute|morgen) um \d\d:\d\d Uhr \(in 1[45] Min\.\) weiter/.test(waitingTitle)
+        && when.soon === 'gleich' && /^morgen um \d\d:\d\d Uhr \(in 2[34] Std\. \d+ Min\.\)$/.test(when.tomorrow) && /^am \d\d\.\d\d\. um \d\d:\d\d Uhr \(in 3 Tagen\)$/.test(when.later)
         && /fertig/.test(done.chip) && done.pl === 'PLS1' && /erstellt \(250 Songs\)/.test(done.toast) && link.endsWith('/playlist/PLS1') && srv.deletes === delBefore + 1 && srv.job === null,
-      `Job-Start: Liste ${srv.posted?.list?.id}, ${srv.posted?.size} Songs, Markt ${srv.posted?.market}; Status „${running}"; Chip beim Warten „${waitingTitle}"; fertig: Chip „${done.chip}", playlistId ${done.pl}, Toast „${done.toast}"; Abhaken ${srv.deletes - delBefore}× → ${JSON.stringify(srv.job)}`);
+      `Job-Start: Liste ${srv.posted?.list?.id}, ${srv.posted?.size} Songs, Markt ${srv.posted?.market}; Status „${running}"; Chip beim Warten „${waitingTitle}", in 10 s „${when.soon}", in 24 h „${when.tomorrow}", in 3 Tagen „${when.later}"; fertig: Chip „${done.chip}", playlistId ${done.pl}, Toast „${done.toast}"; Abhaken ${srv.deletes - delBefore}× → ${JSON.stringify(srv.job)}`);
 
     // U30 App neu geladen, während der Server noch arbeitet: Chip zeigt den Stand; Abbrechen bricht auf dem Server ab
     srv.job = { id: 'j2', status: 'running', listId: 'l1', listName: 'Metal', size: 250, n: 77, playlistId: 'PLS1' }; srv.steps = [];
@@ -554,6 +557,23 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     check('U30 Nach Neuladen zeigt der Chip den laufenden Server-Job; Abbrechen bricht ihn auf dem Server ab und räumt auf',
       /Playlist: 77 \/ 250/.test(chipAfterReload) && srv.deletes === d0 + 2 && srv.job === null && /abgebrochen/.test(aborted),
       `Chip „${chipAfterReload}", DELETE ${srv.deletes - d0}×, Server-Job danach ${JSON.stringify(srv.job)}, Toast „${aborted}"`);
+
+    // U31 Server kennt eine lange Spotify-Sperre (/api/health): App übernimmt sie, fragt Spotify nicht mehr
+    //     und sagt beim Abspielen, bis wann gesperrt ist
+    const blockedUntil = Date.now() + 26 * 3600e3;
+    await page.route(`${SYNC}/api/health`, route => fulfill(route, 200, { status: 'ok', version: '0.0.1', auth: 'on', spotifyBlockedUntil: blockedUntil }));
+    await page.reload();
+    await page.waitForSelector('#app:not(.hidden)', { timeout: 10000 });
+    await page.waitForFunction(() => SpotifyAPI.rateLimitedFor() > 3600e3, null, { timeout: 5000 }).catch(() => {});
+    const adopted = await page.evaluate(() => SpotifyAPI.rateLimitedFor());
+    const r0 = requests.length;
+    await page.evaluate(() => doShuffle());
+    await page.waitForTimeout(800);
+    const spotifyCalls = requests.slice(r0).filter(r => r.url.startsWith('https://api.spotify.com')).length;
+    const toast = await page.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '));
+    check('U31 Spotify-Sperre vom Server übernommen: keine Spotify-Anfragen mehr, Meldung mit Tag und Restzeit',
+      Math.abs(adopted - 26 * 3600e3) < 60000 && spotifyCalls === 0 && /Spotify sperrt die App gerade — wieder frei (morgen|am \d\d\.\d\d\.) um \d\d:\d\d Uhr \(in 2[56] Std\. \d+ Min\.\)/.test(toast),
+      `übernommen: ${Math.round(adopted / 3600e3 * 10) / 10} h, Spotify-Anfragen beim Shuffle ${spotifyCalls}, Toast „${toast}"`);
     await context.close();
   }
 

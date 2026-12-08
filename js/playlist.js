@@ -199,7 +199,22 @@ let _lpJob = null;                // letzter bekannter Server-Job
 let _lpPoll = null;               // Intervall fürs Nachfragen beim Server
 const _lpJobActive = j => !!j && ['running', 'waiting', 'saving'].includes(j.status);
 const _lpApi = (method, path, body, timeout = 8000) => SpotifyAPI.syncFetch(path, { method, body, baseUrl: Sync.url, raw: true, timeout });
-const _lpTime = ts => new Date(ts).toLocaleTimeString(I18N.getLang() === 'de' ? 'de-DE' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+// Wann es weitergeht — mit Tag und Restzeit. Spotify sperrt gern 24 h; „um 20:27 Uhr"
+// allein sah dann aus wie vergangen, obwohl morgen 20:27 gemeint war.
+function _lpWhen(ts) {
+  const de = I18N.getLang() === 'de', locale = de ? 'de-DE' : 'en-GB';
+  const ms = ts - Date.now();
+  if (!ts || ms < 30000) return I18N.t('lp_when_soon');
+  const d = new Date(ts), now = new Date();
+  const time = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+  const when = days <= 0 ? I18N.t('lp_when_today', { time }) : days === 1 ? I18N.t('lp_when_tomorrow', { time })
+    : I18N.t('lp_when_date', { date: d.toLocaleDateString(locale, { day: '2-digit', month: '2-digit' }), time });
+  const min = Math.max(1, Math.round(ms / 60000));
+  const left = min < 60 ? I18N.t('lp_in_min', { m: min }) : min < 2880 ? I18N.t('lp_in_h', { h: Math.floor(min / 60), m: min % 60 })
+    : I18N.t('lp_in_d', { d: Math.round(min / 1440) });
+  return `${when} (${left})`;
+}
 
 function _lpEl(id) { return document.getElementById(id); }
 function _lpModalOpen() { return !_lpEl('modal-list-playlist').classList.contains('hidden'); }
@@ -328,6 +343,7 @@ function _lpStartPolling() {
 async function _lpPollOnce() {
   const r = await _lpApi('GET', '/api/playlist-job');
   if (r.status !== 200) return; // Server kurz weg (z.B. Update auf der NAS) → weiter fragen
+  if (r.data?.spotifyBlockedUntil) SpotifyAPI.adoptRateLimit(r.data.spotifyBlockedUntil);
   const wasActive = _lpJobActive(_lpJob);
   const job = r.data?.job || null;
   if (!_lpJobActive(job)) { clearInterval(_lpPoll); _lpPoll = null; }
@@ -348,7 +364,10 @@ function _lpApplyJob(job, { live = false } = {}) {
   _lpEl('lp-target').textContent = I18N.t(job.playlistId ? 'lp_target_update' : 'lp_target_new', { name });
   _lpEl('lp-mode').textContent = I18N.t('lp_mode_server');
   if (job.status === 'running') _lpShow('running', { n, total, text: I18N.t('lp_srv_collecting', { n, total }) });
-  else if (job.status === 'waiting') _lpShow('running', { n, total, text: I18N.t('lp_srv_waiting', { n, total, time: _lpTime(job.waitUntil) }) });
+  else if (job.status === 'waiting') {
+    SpotifyAPI.adoptRateLimit(job.waitUntil); // die Sperre gilt für die ganze App
+    _lpShow('running', { n, total, text: I18N.t('lp_srv_waiting', { n, total, when: _lpWhen(job.waitUntil) }) });
+  }
   else if (job.status === 'saving') _lpShow('saving', { n, total, text: I18N.t('lp_saving') });
   else if (job.status === 'done') {
     let text = I18N.t('lp_done', { n, name });
@@ -374,6 +393,7 @@ async function initListPlaylist() {
   if (!Sync.url) return;
   const r = await _lpApi('GET', '/api/playlist-job');
   const job = r.status === 200 ? r.data?.job : null;
+  if (r.data?.spotifyBlockedUntil) SpotifyAPI.adoptRateLimit(r.data.spotifyBlockedUntil);
   if (job?.status === 'cancelled') { _lpApi('DELETE', '/api/playlist-job'); return; }
   if (job) { _lpApplyJob(job); if (_lpJobActive(job)) _lpStartPolling(); }
 }
@@ -452,8 +472,7 @@ async function runListPlaylist() {
       showLoginScreen();
     } else {
       // Logins von vor v1.5.2 haben die Playlist-Berechtigung noch nicht
-      const time = new Date(err.retryAt || Date.now()).toLocaleTimeString(I18N.getLang() === 'de' ? 'de-DE' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
-      const text = err.message === 'RATE_LIMITED' || err.status === 429 ? I18N.t('lp_rate_limited', { time, n: err.collected ?? done })
+      const text = err.message === 'RATE_LIMITED' || err.status === 429 ? I18N.t('lp_rate_limited', { when: _lpWhen(err.retryAt), n: err.collected ?? done })
         : /scope|Forbidden/i.test(err.message) ? I18N.t('toast_playlist_relogin') : I18N.t('msg_error', { error: err.message });
       _lpShow('error', { text });
       _lpEl('lp-start').textContent = I18N.t('lp_btn_retry');
