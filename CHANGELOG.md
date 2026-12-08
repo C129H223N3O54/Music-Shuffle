@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.9.2] — 2026-12-08 — Server Block Stays on the Server
+
+### Fixed
+- **App unusable while the server's Spotify access was blocked** — v1.9.1 assumed a Spotify 429 block applies to the whole app (one client ID). It doesn't: on 08.12.2026 the server's own access (playlist job) got a new 24 h block while the browser kept getting `200`. Because the app adopted the server's block, it sent no Spotify requests at all ("No active device", no playback), and the server refused to verify browser logins during the block (all sync requests `503`, "Sync server unreachable" — especially right after an update, when the login cache is empty).
+  - The app no longer adopts the server's block (`/api/health` and the job status don't report one anymore). The playlist dialog still shows the job's wait time.
+  - Login verification is independent of the job's block again: it always asks Spotify (`/v1/me`). Only if `/v1/me` itself fails (429/5xx/timeout) do logins verified within the last 2 h stay valid (then at most one check per minute and token); new logins get `503` until `/v1/me` answers again.
+  - The job keeps its own block across restarts (`adoptRateLimit` is now used only there).
+- Shuffle toast during a longer backoff says when the next attempt comes ("Spotify rate limit — retrying today at 21:58 (in 15 min)") instead of claiming a block end the browser can't know.
+
+### Tests
+- `J3` extended: during the job's block a new browser login is verified normally, `/api/health` reports no block. `J8` rewritten: `/v1/me` 429 → verified login stays valid (1 check), new login `503`, works again right after. `U31` inverted: the app ignores a reported server block and keeps querying Spotify.
+
+---
+
 ## [1.9.1] — 2026-12-07 — Wait Time with Date
 
 ### Changed
