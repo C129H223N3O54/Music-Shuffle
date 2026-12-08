@@ -7,6 +7,17 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '1.9.2',
+    date: '2026-12-08',
+    label: { de: 'Server-Sperre bleibt auf dem Server', en: 'Server Block Stays on the Server' },
+    fixed: {
+      de: ['Während Spotify den Server-Zugang (Playlist für unterwegs) gesperrt hatte, ging in der App nichts mehr: „Kein Gerät aktiv“ und „Sync-Server nicht erreichbar“. Spotify sperrt aber nur den Server-Zugang, nicht die App — die App übernimmt die Sperre nicht mehr und die Login-Prüfung läuft normal weiter',
+           'Bei längerer Spotify-Pause sagt die Meldung jetzt, wann der nächste Versuch kommt'],
+      en: ['While Spotify had blocked the server access (playlist to go), the app stopped working: "No active device" and "Sync server unreachable". Spotify only blocks the server access, not the app — the app no longer adopts the block and login verification keeps working',
+           'During a longer Spotify pause the message now says when the next attempt comes'],
+    },
+  },
+  {
     version: '1.9.1',
     date: '2026-12-07',
     label: { de: 'Wartezeit mit Datum', en: 'Wait Time with Date' },

@@ -55,8 +55,7 @@ function validateInput(b) {
 }
 
 function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBase = APP_API,
-                              minIntervalMs = 1500, setListPlaylistId = null,
-                              onSpotifyBlock = null, spotifyBlockedUntil = null, log = console }) {
+                              minIntervalMs = 1500, setListPlaylistId = null, log = console }) {
   // Quelltexte einmal laden; spotify-api.js mit Server-Tempo
   const patches = [
     ['const MIN_INTERVAL = 1000;', `const MIN_INTERVAL = ${Math.max(0, minIntervalMs)};`],
@@ -97,10 +96,9 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
   function persistSoon() { if (!persistTimer) persistTimer = setTimeout(persistNow, 5000); }
 
   function status() {
-    const spotifyBlocked = spotifyBlockedUntil?.() || null;
-    if (!job) return { job: null, spotifyBlockedUntil: spotifyBlocked };
+    if (!job) return { job: null };
     const { input, checkpoint, user, ...pub } = job;
-    return { job: pub, spotifyBlockedUntil: spotifyBlocked };
+    return { job: pub };
   }
   const active = () => !!job && ACTIVE.has(job.status);
 
@@ -234,9 +232,9 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
       const sb = createSandbox(j, token, abort.signal);
       const list = sb.__setup(JSON.stringify(j.input));
       if (!list) throw jobError('BAD_INPUT', 'Liste ist ungültig');
-      // Bekannte Sperre (z.B. nach Neustart mitten im Warten) übernehmen — nicht erst nachfragen
-      const known = Math.max(j.waitUntil || 0, spotifyBlockedUntil?.() || 0);
-      if (known > Date.now()) sb.__api.adoptRateLimit(known);
+      // Eigene Sperre (Neustart mitten im Warten, z.B. NAS-Update) übernehmen — nicht erst nachfragen.
+      // Gilt nur für den Server-Zugang: Spotify sperrt pro Freigabe, der Browser läuft weiter.
+      if (j.waitUntil > Date.now()) sb.__api.adoptRateLimit(j.waitUntil);
       sb.__onListSaved = () => {
         if (list.playlistId && j.input && j.input.list.playlistId !== list.playlistId) {
           j.input.list.playlistId = list.playlistId;
@@ -253,7 +251,6 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
         const st = j.status === 'saving' ? 'saving' : waitUntil ? 'waiting' : 'running';
         if (st !== j.status || Math.abs((waitUntil || 0) - (j.waitUntil || 0)) > 5000) {
           j.status = st; j.waitUntil = waitUntil; j.updatedAt = Date.now();
-          if (waitUntil) onSpotifyBlock?.(waitUntil); // für /api/health → die App fragt dann nicht mehr
           persistSoon();
         }
       }, 1000);

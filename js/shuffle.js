@@ -399,11 +399,10 @@ function handlePlaybackError(err) {
     showToast(I18N.t('toast_device_none'), 'error');
   } else if (err.message?.includes('Rate limit')) {
     if (_rateLimitRetryTimer) return;
-    // Lange Sperre bekannt (vom Server übernommen)? Dann sagen, bis wann
-    const blocked = SpotifyAPI.rateLimitedFor();
-    showToast(blocked > 60000 ? I18N.t('msg_rate_limit_until', { when: _lpWhen(Date.now() + blocked) }) : I18N.t('msg_rate_limit'), 'info');
-    // Nicht vor Ende der Spotify-Sperre erneut versuchen (sonst nur Fehlermeldungen im 35-s-Takt)
+    // Nicht vor Ende der Spotify-Pause erneut versuchen (sonst nur Fehlermeldungen im 35-s-Takt)
     const delay = Math.max(35000, SpotifyAPI.rateLimitedFor() + 1000);
+    // Längere Pause (Backoff)? Dann sagen, wann der nächste Versuch kommt
+    showToast(delay > 60000 ? I18N.t('msg_rate_limit_until', { when: _lpWhen(Date.now() + delay) }) : I18N.t('msg_rate_limit'), 'info');
     console.warn(`[Playback] Rate limit — retry in ${Math.round(delay / 1000)}s`);
     _rateLimitRetryTimer = setTimeout(() => {
       _rateLimitRetryTimer = null;

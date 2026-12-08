@@ -80,6 +80,8 @@ const SPOTIFY_API_URL   = process.env.SPOTIFY_API_URL   || 'https://api.spotify.
 const SPOTIFY_TOKEN_URL = process.env.SPOTIFY_TOKEN_URL || 'https://accounts.spotify.com/api/token'; // Server-Zugang
 const JOB_MIN_INTERVAL  = Number(process.env.JOB_MIN_INTERVAL_MS) >= 0 && process.env.JOB_MIN_INTERVAL_MS !== undefined
   ? Number(process.env.JOB_MIN_INTERVAL_MS) : 1500;                                                  // Tests: schneller
+// Wie lange ein bestätigter Login gemerkt wird (Standard 10 min; kürzer nur für Tests)
+const AUTH_TTL = Number(process.env.AUTH_TTL_MS) > 0 ? Number(process.env.AUTH_TTL_MS) : 10 * 60000;
 const AUTH_ENABLED    = ALLOWED_USERS.length > 0;
 
 const CACHE_TTL     = 24 * 60 * 60 * 1000;   // Album-Listen pro Artist — wie im Client
@@ -194,7 +196,6 @@ const grant = createGrantStore({ file: GRANT_FILE, tokenUrl: SPOTIFY_TOKEN_URL, 
 const jobs = createPlaylistJobs({
   file: JOB_FILE, webDir: WEB_DIR || path.join(__dirname, '..'), grant, albumCache, trackCache,
   apiBase: SPOTIFY_API_URL, minIntervalMs: JOB_MIN_INTERVAL,
-  onSpotifyBlock: noteSpotifyBlock, spotifyBlockedUntil: spotifyBlocked,
   // Neue Playlist gleich in lists.json vermerken — alle Geräte bekommen sie beim nächsten Sync
   setListPlaylistId(listId, playlistId) {
     const d = loadData();
@@ -266,32 +267,22 @@ const crypto = require('crypto');
 const _authCache = new Map();
 let _verifyWindow = { start: 0, count: 0 };
 
-// ── SPOTIFY-SPERRE (429) — v1.9.1 ─────────────────────────
-// Der Server kann Retry-After lesen (der Browser nicht: Spotify gibt den Header per CORS
-// nicht frei). Eine bekannte Sperre gilt für die ganze App (eine Client-ID): Bis dahin
-// fragt der Server Spotify nicht mehr — auch nicht für die Login-Prüfung —, meldet das
-// Ende unter /api/health, und die App übernimmt es (SpotifyAPI.adoptRateLimit).
-let spotifyBlockedUntil = 0;
-function noteSpotifyBlock(until) {
-  until = Math.min(Number(until) || 0, Date.now() + 48 * 3600e3);
-  if (until <= Date.now() || until <= spotifyBlockedUntil) return;
-  spotifyBlockedUntil = until;
-  console.warn(`[Sync] Spotify sperrt die App (429) bis ${new Date(until).toLocaleString('de-DE')}`);
-}
-function spotifyBlocked() { return spotifyBlockedUntil > Date.now() ? spotifyBlockedUntil : null; }
-
+// ── SPOTIFY-STÖRUNG BEI DER LOGIN-PRÜFUNG — v1.9.2 ─────────
+// Spotify sperrt pro Freigabe, nicht die ganze App: Am 08.12.2026 war der Server-Zugang
+// (Playlist-Job) 24 h gesperrt, während der Browser normal weiterlief. Eine Sperre des Jobs
+// bremst die Login-Prüfung deshalb nicht. Antwortet /v1/me selbst mit 429/5xx oder gar
+// nicht, gelten Logins, die in den letzten 2 h bestätigt wurden, weiter (dann höchstens
+// eine Nachfrage pro Minute und Token).
 async function verifySpotifyToken(token) {
   const key = crypto.createHash('sha256').update(token).digest('hex');
   const hit = _authCache.get(key);
-  if (hit && hit.exp > Date.now()) return hit;
-  // Spotify sperrt gerade: nicht nachfragen (das würde die Sperre womöglich verlängern).
-  // Kürzlich bestätigte Logins gelten weiter (bis 2 h nach der Bestätigung).
-  if (spotifyBlocked()) {
-    if (hit && hit.status === 200 && Date.now() - hit.verifiedAt < 2 * 3600e3) return hit;
-    return { status: 503 };
-  }
-
   const now = Date.now();
+  if (hit && hit.exp > now) return hit;
+  const grace = () => {
+    if (hit && hit.status === 200 && now - hit.verifiedAt < 2 * 3600e3) { hit.exp = now + 60000; return hit; }
+    return { status: 503 }; // nicht cachen
+  };
+
   if (now - _verifyWindow.start > 60000) _verifyWindow = { start: now, count: 0 };
   if (++_verifyWindow.count > 30) return { status: 429 };
 
@@ -301,17 +292,14 @@ async function verifySpotifyToken(token) {
     if (r.ok) {
       const me = await r.json();
       const user = String(me.id || '').toLowerCase();
-      result = { user, status: ALLOWED_USERS.includes(user) ? 200 : 403, exp: now + 10 * 60000, verifiedAt: now };
+      result = { user, status: ALLOWED_USERS.includes(user) ? 200 : 403, exp: now + AUTH_TTL, verifiedAt: now };
     } else if (r.status === 401) {
       result = { status: 401, exp: now + 60000 };
     } else {
-      if (r.status === 429) {
-        const ra = parseInt(r.headers.get('retry-after') || '', 10);
-        noteSpotifyBlock(now + (Number.isFinite(ra) && ra > 0 ? ra : 60) * 1000);
-      }
-      return { status: 503 }; // Spotify gestört/gesperrt → nicht cachen
+      if (r.status === 429) console.warn(`[Sync] Login-Prüfung: Spotify antwortet 429 (Retry-After ${r.headers.get('retry-after') || '-'} s)`);
+      return grace(); // Spotify gestört/gesperrt
     }
-  } catch { return { status: 503 }; }
+  } catch { return grace(); }
 
   if (_authCache.size > 500) _authCache.delete(_authCache.keys().next().value);
   _authCache.set(key, result);
@@ -406,7 +394,7 @@ const server = http.createServer(async (req, res) => {
 
     // ── Health: ohne Anmeldung nur Status/Version, mit Anmeldung alle Zähler
     if (req.method === 'GET' && pathname === '/api/health') {
-      if (auth.status !== 200) return sendJSON(req, res, 200, { status: 'ok', version: VERSION, auth: AUTH_ENABLED ? 'on' : 'off', spotifyBlockedUntil: spotifyBlocked() });
+      if (auth.status !== 200) return sendJSON(req, res, 200, { status: 'ok', version: VERSION, auth: AUTH_ENABLED ? 'on' : 'off' });
       const data      = loadData();
       const stats     = loadStats();
       const blacklist = loadBlacklist();
@@ -414,7 +402,6 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(req, res, 200, {
         status: 'ok',
         version: VERSION,
-        spotifyBlockedUntil: spotifyBlocked(),
         auth:         AUTH_ENABLED ? 'on' : 'off',
         lists:        data.lists?.length || 0,
         plays:        stats.plays?.length || 0,
@@ -557,7 +544,6 @@ server.listen(PORT, '0.0.0.0', () => {
   if (ALLOWED_ORIGINS.includes('*')) console.warn('[Sync] ⚠ ALLOWED_ORIGINS nicht gesetzt — CORS für alle Webseiten offen');
   const g = grant.status();
   console.log(g.connected ? `[Sync] Server-Zugang zu Spotify: verbunden (${g.user})` : '[Sync] Server-Zugang zu Spotify: nicht verbunden (Playlist für unterwegs läuft dann im Browser)');
-  noteSpotifyBlock(jobs.status().job?.waitUntil); // Sperre aus dem letzten Job-Stand übernehmen
   jobs.resume(); // angefangene Playlist nach Neustart/Update fortsetzen
 });
 
