@@ -19,7 +19,7 @@ const auth = { Authorization: `Bearer ${USER_TOKEN}` };
 
 // ── Nachgebautes Spotify ──────────────────────────────────────
 const CATALOG = {}; // artistId → [{ album, tracks }]
-for (const prefix of ['A', 'B', 'C', 'D', 'E']) {
+for (const prefix of ['A', 'B', 'C', 'D', 'E', 'F']) {
   for (let a = 0; a < 6; a++) {
     const artist = `${prefix}${a}`;
     CATALOG[artist] = Array.from({ length: 3 }, (_, k) => {
@@ -37,7 +37,7 @@ const fake = {
   log: [],              // { t, method, path, auth }
   playlists: {},        // id → uris
   created: [],          // Namen neu angelegter Playlists
-  delay: 0, rateLimitAt: -1, rateLimitSecs: 2, albumReqs: 0, unauthorizeOnce: false, refreshes: [],
+  delay: 0, rateLimitAt: -1, quotaAt: -1, rateLimitSecs: 2, albumReqs: 0, unauthorizeOnce: false, refreshes: [],
 };
 const FAKE_TOKEN_BODY = () => { const a = `SRV_ACCESS_${fake.n}`; fake.valid.add(a); return a; };
 
@@ -78,6 +78,7 @@ const fakeServer = http.createServer(async (q, r) => {
   }
   if ((m = p.match(/^\/v1\/albums\/(\w+)\/tracks$/))) {
     fake.albumReqs++;
+    if (fake.albumReqs === fake.quotaAt) return json({ error: { status: 429, message: 'Too many requests', reason: 'QUOTA_EXCEEDED' } }, 429, { 'Retry-After': '2' });
     if (fake.albumReqs === fake.rateLimitAt) return json({ error: { status: 429 } }, 429, { 'Retry-After': String(fake.rateLimitSecs) });
     if (fake.delay) await sleep(fake.delay);
     const al = Object.values(CATALOG).flat().find(x => x.album.id === m[1]);
@@ -197,6 +198,26 @@ const repeats = uris => { let n = 0; uris.forEach((u, i) => { for (let k = 1; k 
         && fake.created.length === 1 && fake.playlists.PLX1.length === 30 && after.includes('PUT /v1/playlists/PLX1') && after.some(x => x.startsWith('PUT /v1/me/library')),
       `Status beim 429: ${waiting?.status}, neuer Login währenddessen ${loginWaiting.status}, /api/health ${JSON.stringify(healthWaiting)}, wartet bis ${waiting?.waitUntil ? new Date(waiting.waitUntil).toISOString().slice(11, 19) : '-'}, nächste Anfrage nach ${gap} ms, Ende ${j?.status} → ${j?.playlistId}, angelegt ${fake.created.length}, danach: ${after.join(' | ')}`);
     fake.rateLimitAt = -1;
+    await req('DELETE', '/api/playlist-job');
+  }
+
+  // J9 Kontingent aufgebraucht (429 + reason QUOTA_EXCEEDED, Retry-After 2 s): Job wartet mit Grund „quota",
+  //    das Log nennt Songs und bisherige Anfragen, danach fertig; die Anfragen an Spotify werden gezählt
+  {
+    fake.albumReqs = 0; fake.quotaAt = 3;
+    const logStart = srvLog.length;
+    const l = { ...list('lj9', 'F'), name: 'Liste Q' }; // F: noch nicht im Cache
+    await req('POST', '/api/playlist-job', jobBody(l, 20));
+    const waiting = await waitJob(x => x?.status === 'waiting' || x?.status === 'done', 15000);
+    const j = await waitJob(x => x && x.status === 'done', 30000);
+    const log = srvLog.slice(logStart);
+    const waitLine = (log.match(/\[Job\] Spotify-Kontingent aufgebraucht bei [^\n]*/) || [''])[0];
+    const doneLine = (log.match(/\[Job\] Playlist „Liste Q" fertig[^\n]*/) || [''])[0];
+    check('J9 Kontingent aufgebraucht (QUOTA_EXCEEDED): Job wartet mit Grund „quota", Log mit Songs + Anfragen, danach fertig, Anfragen gezählt',
+      waiting?.status === 'waiting' && waiting.waitReason === 'quota' && /bei \d+\/20 Songs nach \d+ Anfragen/.test(waitLine)
+        && j?.status === 'done' && j.requests > 0 && new RegExp(`\\(${j.requests} Anfragen an Spotify\\)`).test(doneLine),
+      `Status ${waiting?.status}/${waiting?.waitReason}, „${waitLine}", „${doneLine}", requests ${j?.requests}`);
+    fake.quotaAt = -1;
     await req('DELETE', '/api/playlist-job');
   }
 

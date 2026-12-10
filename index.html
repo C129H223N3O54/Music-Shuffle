@@ -421,16 +421,17 @@
 
           <div class="album-art-container">
             <div class="album-art-shadow"></div>
-            <img id="album-art" class="album-art" src="" alt="Album Cover" />
+            <a id="album-art-link" class="album-art-link" target="_blank" rel="noopener noreferrer"><img id="album-art" class="album-art" src="" alt="Album Cover" /></a>
           </div>
 
           <div class="track-info">
             <div class="track-name-row">
-              <h2 id="track-name" class="track-name">—</h2>
+              <h2 class="track-name"><a id="track-name" class="sp-text-link" target="_blank" rel="noopener noreferrer">—</a></h2>
 
             </div>
-            <p class="track-artist" id="track-artist">—</p>
-            <p class="track-album" id="track-album">—</p>
+            <p class="track-artist"><a id="track-artist" class="sp-text-link" target="_blank" rel="noopener noreferrer">—</a></p>
+            <p class="track-album"><a id="track-album" class="sp-text-link" target="_blank" rel="noopener noreferrer">—</a></p>
+            <p class="sp-attrib"><span data-i18n="attrib_spotify">Musikdaten und Cover von</span> <a href="https://open.spotify.com" target="_blank" rel="noopener noreferrer">Spotify</a></p>
           </div>
 
           <!-- Progress bar -->
@@ -509,8 +510,8 @@
     <div class="fs-content">
       <img id="fs-art" class="fs-art" src="" alt="" />
       <div class="fs-info">
-        <h1 id="fs-track"></h1>
-        <p id="fs-artist"></p>
+        <h1><a id="fs-track" class="sp-text-link" target="_blank" rel="noopener noreferrer"></a></h1>
+        <p><a id="fs-artist" class="sp-text-link" target="_blank" rel="noopener noreferrer"></a></p>
       </div>
       <div class="fs-controls">
         <button id="fs-prev" class="btn-icon btn-fs"><svg viewBox="0 0 24 24" fill="currentColor" width="28" height="28"><path d="M19 20L9 12l10-8v16zM5 4h2v16H5z"/></svg></button>

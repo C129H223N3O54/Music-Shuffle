@@ -79,7 +79,7 @@ const SPOTIFY_ME_URL  = process.env.SPOTIFY_ME_URL || 'https://api.spotify.com/v
 const SPOTIFY_API_URL   = process.env.SPOTIFY_API_URL   || 'https://api.spotify.com/v1';           // Playlist-Job
 const SPOTIFY_TOKEN_URL = process.env.SPOTIFY_TOKEN_URL || 'https://accounts.spotify.com/api/token'; // Server-Zugang
 const JOB_MIN_INTERVAL  = Number(process.env.JOB_MIN_INTERVAL_MS) >= 0 && process.env.JOB_MIN_INTERVAL_MS !== undefined
-  ? Number(process.env.JOB_MIN_INTERVAL_MS) : 1500;                                                  // Tests: schneller
+  ? Number(process.env.JOB_MIN_INTERVAL_MS) : 4000; // Abstand der Job-Anfragen (v1.10.0: 4 s, schont das Kontingent; Tests: 0)
 // Wie lange ein bestätigter Login gemerkt wird (Standard 10 min; kürzer nur für Tests)
 const AUTH_TTL = Number(process.env.AUTH_TTL_MS) > 0 ? Number(process.env.AUTH_TTL_MS) : 10 * 60000;
 const AUTH_ENABLED    = ALLOWED_USERS.length > 0;

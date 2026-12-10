@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.10.0] — 2026-12-10 — Spotify Links & Quota
+
+### Added
+- **Links back to Spotify** (Spotify Developer Policy II.4, binding for existing apps from 7 January 2027): title, artist, album and cover in Now Playing and fullscreen link to Spotify; artist and album tiles, album browser, search results, queue, history, blacklist, log and stats get a small "Open on Spotify" link. A click opens Spotify only (new tab), not the tile underneath. Under the track info: "Music data and cover art from Spotify".
+- **Spotify quota detection** — since July 2026 Spotify answers an exhausted quota with `429` and `error.reason = "QUOTA_EXCEEDED"`. Quotas count per developer account and per group of endpoints (unpublished "buckets"), blocks last up to ~24 h. The app now blocks only the affected group (e.g. loading albums) instead of everything, asks again only after 30 min (then 60, 120 … max. 4 h; on the server exactly per `Retry-After`) and says so: "Spotify quota used up — retrying today at 17:46 (in 30 min)". Playback and devices keep working.
+
+### Changed
+- **Playlist job on the server is more economical**: one Spotify request every 4 s instead of 1.5 s (`JOB_MIN_INTERVAL_MS` in `data/.env` to tune), requests are counted. The log says why and after how many requests it waits ("Spotify quota used up at 49/250 songs after 812 requests — waiting until …") and how many a finished playlist needed. The dialog distinguishes "quota used up" from "Spotify is blocking".
+- v1.9.2 said Spotify blocks per authorization — more likely it blocks per quota group; the fix (don't adopt the server's block in the app) stays.
+
+### Tests
+- `L26` quota: only the group is blocked (30 min), no retries, other groups keep working. `J9` job with `QUOTA_EXCEEDED`: waits with reason "quota", log with songs + requests, finishes, requests counted. `U32` Spotify links + attribution, click opens only Spotify. `U33` quota while shuffling: message with next attempt, no further artist requests, devices keep working.
+
+---
+
 ## [1.9.2] — 2026-12-08 — Server Block Stays on the Server
 
 ### Fixed

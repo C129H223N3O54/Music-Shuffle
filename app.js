@@ -146,6 +146,8 @@ function renderUserInfo() {
 
 // ── BIND ALL EVENTS ───────────────────────────────────────────────────────────
 function bindAllEvents() {
+  // Links zu Spotify: Klick öffnet nur den Link, nicht zusätzlich die Karte/Zeile darunter
+  document.addEventListener('click', e => { if (e.target.closest?.('a.sp-link, a.sp-has-link')) e.stopPropagation(); }, true);
 
   // Logout
   document.getElementById('logout-btn').addEventListener('click', () => {
