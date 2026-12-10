@@ -1808,3 +1808,29 @@ kbd {
 .trackstatus-item .ts-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trackstatus-item .ts-album { font-size: 0.72rem; color: var(--text3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; }
 
+
+/* ── LINKS ZU SPOTIFY (v1.10.0, Developer Policy II.4) ── */
+.sp-text-link { color: inherit; text-decoration: none; }
+a.sp-text-link.sp-has-link { cursor: pointer; }
+a.sp-text-link.sp-has-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.album-art-link { display: block; width: 100%; height: 100%; position: relative; z-index: 1; }
+.album-art-link > .album-art { display: block; }
+.sp-attrib { font-size: 0.65rem; color: var(--text3); margin-top: 6px; }
+.sp-attrib a { color: var(--text2); text-decoration: none; }
+.sp-attrib a:hover { color: var(--accent); text-decoration: underline; }
+.sp-link {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  color: var(--text3); text-decoration: none; opacity: 0.55;
+  transition: color var(--trans), opacity var(--trans);
+}
+.sp-link:hover, .sp-link:focus-visible { color: var(--accent); opacity: 1; }
+.track-item-sp { width: 24px; height: 24px; }
+.track-item:hover .track-item-sp { opacity: 1; }
+.card-sp {
+  position: absolute; bottom: 4px; right: 4px; z-index: 2;
+  width: 20px; height: 20px; border-radius: 50%;
+  background: var(--ms-modal-bg);
+}
+.artist-card:hover .card-sp, .album-card:hover .card-sp, .album-browser-card:hover .card-sp { opacity: 1; }
+.search-sp { margin-left: auto; width: 24px; height: 24px; }
+.stat-sp { margin-right: 6px; vertical-align: middle; }

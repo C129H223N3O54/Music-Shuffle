@@ -10,6 +10,8 @@ Self-hosted Spotify-PWA (Vanilla JS, kein Build-Schritt) von JEM. Antworten auf 
 - Laufzeitdaten + Konfiguration (`*.json`, `config.js`, `.env`) liegen in `data/` (Volume, `.gitignore`) — nie ins Repo.
 - `/api/health` meldet `APP_VERSION` aus `js/core.js`; die App zeigt bei neuerer Server-Version „vX laden ↻“.
 - Alle sichtbaren Texte über `I18N.t('key', { vars })` bzw. `data-i18n` / `data-i18n-title`; jeder Schlüssel DE **und** EN in `i18n.js`.
+- Spotify-Metadaten und Cover nur mit Link zurück zu Spotify anzeigen: `spotifyLink(type, id)` bzw. `setSpotifyHref()` in `js/ui.js` (Developer Policy II.4, gilt ab 7.1.2027).
+- Spotify-429 mit `error.reason = "QUOTA_EXCEEDED"` = Kontingent (pro Developer-Account und Endpunktgruppe, bis ~24 h): sperrt nur die Gruppe (`_quota` in `spotify-api.js`), nicht die ganze App.
 
 ## Tests (vor jedem Release, alle müssen grün sein)
 ```

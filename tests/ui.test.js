@@ -70,6 +70,7 @@ const TRACKS = {
 const ALL_TRACKS = Object.values(TRACKS).flat();
 const albumOf = id => Object.keys(TRACKS).find(a => TRACKS[a].some(t => t.id === id));
 let PL_GONE = false;
+let QUOTA = false; // U33: Spotify meldet „Kontingent aufgebraucht“ für Album-Anfragen
 let SAVE_DELAY = 0; // U27: Speichern verzögern, damit der Durchlauf minimiert werden kann
 
 const FAKE_SDK = `
@@ -112,6 +113,7 @@ async function setupPage(context, { preloadAuth = true } = {}) {
       const alive = await page.evaluate(() => window.__aliveDevice).catch(() => null);
       return json({ devices: alive ? [{ id: alive, name: 'Music Shuffle', type: 'Computer', is_active: true }] : [] });
     }
+    if (QUOTA && /^\/(artists|albums)\//.test(p)) return json({ error: { status: 429, message: 'Too many requests', reason: 'QUOTA_EXCEEDED' } }, 429);
     if ((m = p.match(/^\/artists\/(\w+)\/albums$/))) return json({ items: +u.searchParams.get('offset') ? [] : (CATALOG[m[1]]?.albums || []) });
     if ((m = p.match(/^\/albums\/(\w+)\/tracks$/))) return json({ items: TRACKS[m[1]] || [] });
     if (p === '/search') return json({ artists: { items: [] }, tracks: { items: [] } });
@@ -223,6 +225,38 @@ async function setupPage(context, { preloadAuth = true } = {}) {
   const artistsAfter = await page.evaluate(() => getActiveList().artists.length);
   check('U8 ✕ an der Künstler-Kachel entfernt den Künstler', artistsAfter === artistsBefore - 1 && !errors.length,
     `vorher ${artistsBefore}, nachher ${artistsAfter}; Fehler: ${errors.join(' | ') || 'keine'}`);
+
+  // U32 Developer Policy (ab 7.1.2027): Metadaten/Cover mit Link zurück zu Spotify + Kennzeichnung;
+  //     Klick auf den Link öffnet nur Spotify (neuer Tab), nicht die Kachel darunter
+  {
+    await page.evaluate(() => { renderNowPlaying({ ...State.currentTrack, albumId: State.currentTrack.albumId || 'AL1' }); renderQueue(); renderHistory?.(); });
+    await page.waitForTimeout(400);
+    const links = await page.evaluate(() => ({
+      title: document.getElementById('track-name').getAttribute('href'),
+      artist: document.getElementById('track-artist').getAttribute('href'),
+      album: document.getElementById('track-album').getAttribute('href'),
+      cover: document.getElementById('album-art-link').getAttribute('href'),
+      attrib: document.querySelector('.sp-attrib')?.textContent.trim(),
+      card: document.querySelector('.artist-card[data-artist-id="A1"] a.card-sp')?.getAttribute('href'),
+      cardTarget: document.querySelector('.artist-card[data-artist-id="A1"] a.card-sp')?.getAttribute('target'),
+      items: document.querySelectorAll('.track-item a.track-item-sp[href^="https://open.spotify.com/track/"]').length,
+    }));
+    await page.screenshot({ path: path.join(os.tmpdir(), 'ms-u32.png') }).catch(() => {});
+    await context.route('https://open.spotify.com/**', r => r.fulfill({ status: 200, contentType: 'text/html', body: 'Spotify' }));
+    const popup = context.waitForEvent('page', { timeout: 3000 }).catch(() => null);
+    await page.click('.artist-card[data-artist-id="A1"] a.card-sp', { force: true });
+    const opened = await popup;
+    if (opened) await opened.waitForLoadState('domcontentloaded').catch(() => {});
+    const popupUrl = opened ? opened.url() : '';
+    if (opened) await opened.close().catch(() => {});
+    await page.waitForTimeout(300);
+    const modalOpen = await page.evaluate(() => !document.getElementById('modal-album-browser').classList.contains('hidden'));
+    check('U32 Links zu Spotify: Titel/Künstler/Album/Cover verlinkt, „Musikdaten und Cover von Spotify“, Kachel- und Zeilen-Links; Klick öffnet nur Spotify',
+      /open\.spotify\.com\/track\//.test(links.title || '') && /open\.spotify\.com\/artist\//.test(links.artist || '') && /\/album\/[A-Za-z0-9]+$/.test(links.album || '') && links.cover === links.album
+        && links.attrib === 'Musikdaten und Cover von Spotify' && links.card === 'https://open.spotify.com/artist/A1' && links.cardTarget === '_blank' && links.items >= 1
+        && /open\.spotify\.com\/artist\/A1/.test(popupUrl) && !modalOpen,
+      `${JSON.stringify(links)}, Popup ${popupUrl || '-'}, Album-Browser offen: ${modalOpen}`);
+  }
 
   // Round Robin hat Vorrang vor Smart Shuffle
   const rr = await page.evaluate(async () => {
@@ -575,6 +609,31 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     check('U31 Sperre des Server-Zugangs wird nicht übernommen: App fragt Spotify normal, keine Sperr-Meldung',
       adopted === 0 && spotifyCalls > 0 && !/Spotify (sperrt|bremst)/.test(toast),
       `übernommene Sperre ${Math.round(adopted / 60000)} min, Spotify-Anfragen beim Shuffle ${spotifyCalls}, Toasts „${toast}"`);
+
+    // U33 Kontingent aufgebraucht (429 + QUOTA_EXCEEDED) beim Laden eines Künstlers: Meldung mit nächstem
+    //     Versuch (30 min), weitere Künstler-Anfragen gehen nicht raus, Geräte (andere Gruppe) schon
+    QUOTA = true;
+    await page.evaluate(() => {
+      document.querySelectorAll('.toast').forEach(t => t.remove());
+      State.lists.push({ id: 'q1', name: 'Q', artists: [{ id: 'Q1', name: 'Quota', images: [], genres: [] }], albums: [], genres: [], filters: {} });
+      State.activeListId = 'q1';
+    });
+    const q0 = requests.length;
+    await page.evaluate(() => doShuffle());
+    await page.waitForTimeout(800);
+    const quotaToast = await page.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '));
+    const q1 = requests.length;
+    await page.evaluate(() => { _rateLimitRetryTimer && clearTimeout(_rateLimitRetryTimer); _rateLimitRetryTimer = null; return SpotifyAPI.getArtistAlbumsFull('Q2'); });
+    const devices = await page.evaluate(() => SpotifyAPI.getDevices().then(d => d.length, e => e.message));
+    const qReq = requests.slice(q0).filter(r => r.url.startsWith('https://api.spotify.com'));
+    const artistReq = qReq.filter(r => /\/artists\//.test(r.url));
+    const lateArtist = requests.slice(q1).filter(r => /api\.spotify\.com\/v1\/artists\//.test(r.url)).length;
+    const blocked = await page.evaluate(() => ({ q: SpotifyAPI.quotaBlocked(), min: Math.round(SpotifyAPI.rateLimitedFor() / 60000) }));
+    check('U33 Kontingent aufgebraucht: Meldung mit nächstem Versuch, Künstler-Anfragen pausieren (1× gefragt), Geräte gehen weiter',
+      /Spotify-Kontingent aufgebraucht — neuer Versuch (heute|morgen) um \d\d:\d\d Uhr \(in (29|30) Min\.\)/.test(quotaToast) && artistReq.length === 1 && lateArtist === 0
+        && typeof devices === 'number' && blocked.q && blocked.min === 30,
+      `Toast „${quotaToast}", Künstler-Anfragen ${artistReq.length} (danach ${lateArtist}), Geräte ${devices}, gesperrt ${JSON.stringify(blocked)}`);
+    QUOTA = false;
     await context.close();
   }
 

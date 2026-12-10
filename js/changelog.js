@@ -7,6 +7,21 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '1.10.0',
+    date: '2026-12-10',
+    label: { de: 'Spotify-Links & Kontingent', en: 'Spotify Links & Quota' },
+    added: {
+      de: ['Links zu Spotify: Titel, Künstler, Album und Cover öffnen Spotify; Kacheln, Suche, Queue, Verlauf, Log und Statistik haben einen kleinen „Auf Spotify öffnen“-Link — verlangt Spotifys Developer Policy ab Januar 2027',
+           'Spotify-Kontingent aufgebraucht? Die App erkennt das jetzt, pausiert nur das Betroffene (z. B. Alben laden) statt alles, fragt erst nach 30 Min. wieder und sagt, wann — Abspielen geht weiter'],
+      en: ['Links to Spotify: title, artist, album and cover open Spotify; tiles, search, queue, history, log and stats have a small "Open on Spotify" link — required by Spotify\'s Developer Policy from January 2027',
+           'Spotify quota used up? The app now detects it, pauses only what is affected (e.g. loading albums) instead of everything, asks again after 30 min and says when — playback keeps working'],
+    },
+    changed: {
+      de: ['Playlist für unterwegs auf dem Server schont das Kontingent: eine Anfrage alle 4 s statt 1,5 s, Anfragen werden gezählt und im Log genannt'],
+      en: ['Playlist to go on the server saves quota: one request every 4 s instead of 1.5 s, requests are counted and logged'],
+    },
+  },
+  {
     version: '1.9.2',
     date: '2026-12-08',
     label: { de: 'Server-Sperre bleibt auf dem Server', en: 'Server Block Stays on the Server' },

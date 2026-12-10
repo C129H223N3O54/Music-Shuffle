@@ -55,7 +55,7 @@ function validateInput(b) {
 }
 
 function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBase = APP_API,
-                              minIntervalMs = 1500, setListPlaylistId = null, log = console }) {
+                              minIntervalMs = 4000, setListPlaylistId = null, log = console }) {
   // Quelltexte einmal laden; spotify-api.js mit Server-Tempo
   const patches = [
     ['const MIN_INTERVAL = 1000;', `const MIN_INTERVAL = ${Math.max(0, minIntervalMs)};`],
@@ -154,6 +154,7 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
       if (url.startsWith(APP_API)) url = apiBase + url.slice(APP_API.length);
       else throw new TypeError(`Unerwartete Adresse aus der Sandbox: ${url}`);
       const reqSignal = opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000);
+      j.requests = (j.requests || 0) + 1; // Verbrauch fürs Kontingent (Log + Status)
       return fetch(url, { ...opts, signal: reqSignal });
     }
 
@@ -248,9 +249,13 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
         if (job !== j || !ACTIVE.has(j.status)) return;
         const wait = sb.__api.rateLimitedFor();
         const waitUntil = wait > 0 ? Date.now() + wait : null;
+        const waitReason = waitUntil ? (sb.__api.quotaBlocked() ? 'quota' : 'rate') : null;
         const st = j.status === 'saving' ? 'saving' : waitUntil ? 'waiting' : 'running';
-        if (st !== j.status || Math.abs((waitUntil || 0) - (j.waitUntil || 0)) > 5000) {
-          j.status = st; j.waitUntil = waitUntil; j.updatedAt = Date.now();
+        if (st !== j.status || waitReason !== (j.waitReason || null) || Math.abs((waitUntil || 0) - (j.waitUntil || 0)) > 5000) {
+          if (st === 'waiting' && (j.status !== 'waiting' || waitReason !== j.waitReason)) {
+            log.warn(`[Job] ${waitReason === 'quota' ? 'Spotify-Kontingent aufgebraucht' : 'Spotify bremst (Rate-Limit)'} bei ${j.n}/${j.size} Songs nach ${j.requests || 0} Anfragen — wartet bis ${new Date(waitUntil).toLocaleString('de-DE')}`);
+          }
+          j.status = st; j.waitUntil = waitUntil; j.waitReason = waitReason; j.updatedAt = Date.now();
           persistSoon();
         }
       }, 1000);
@@ -276,7 +281,7 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
         waitUntil: null, finishedAt: Date.now(), updatedAt: Date.now(), input: null, checkpoint: null,
       });
       try { setListPlaylistId?.(j.listId, pl.id); } catch (err) { log.warn('[Job] playlistId nicht in lists.json:', err.message); }
-      log.log(`[Job] Playlist „${j.listName}" fertig: ${tracks.length} Songs → ${pl.id}`);
+      log.log(`[Job] Playlist „${j.listName}" fertig: ${tracks.length} Songs → ${pl.id} (${j.requests || 0} Anfragen an Spotify)`);
     } catch (err) {
       if (abort.signal.aborted || j.status === 'cancelled' || err.code === 'ABORTED') {
         Object.assign(j, { status: 'cancelled', finishedAt: j.finishedAt || Date.now(), waitUntil: null, input: null, checkpoint: null });

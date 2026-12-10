@@ -40,6 +40,29 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+// ── LINKS ZU SPOTIFY (v1.10.0) ────────────────────────────────────────────────
+// Developer Policy II.4 (gilt ab 7.1.2027): Inhalte als von Spotify bereitgestellt kennzeichnen,
+// Metadaten und Cover brauchen einen Link zurück zu Spotify. Ein Klick auf den Link öffnet nur
+// Spotify, nicht zusätzlich die Karte/Zeile darunter (siehe bindAllEvents in app.js).
+const SPOTIFY_LINK_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>';
+function spotifyUrl(type, id) {
+  return typeof id === 'string' && /^[A-Za-z0-9]{1,64}$/.test(id) ? `https://open.spotify.com/${type}/${id}` : '';
+}
+function spotifyLink(type, id, cls = '') {
+  const url = spotifyUrl(type, id);
+  if (!url) return '';
+  const t = escHtml(I18N.t('msg_open_spotify'));
+  return `<a class="sp-link ${cls}" href="${url}" target="_blank" rel="noopener noreferrer" title="${t}" aria-label="${t}">${SPOTIFY_LINK_ICON}</a>`;
+}
+// Bestehendes <a> (Now Playing) auf Spotify zeigen lassen — ohne ID kein Link
+function setSpotifyHref(el, type, id) {
+  if (typeof el === 'string') el = document.getElementById(el);
+  if (!el) return;
+  const url = spotifyUrl(type, id);
+  if (url) { el.href = url; el.classList.add('sp-has-link'); el.title = `${el.textContent} — ${I18N.t('msg_open_spotify')}`; }
+  else { el.removeAttribute('href'); el.classList.remove('sp-has-link'); }
+}
+
 // ── TRACK ITEM ────────────────────────────────────────────────────────────────
 function createTrackItem(track, num, actions = []) {
   const item = document.createElement('div');
@@ -53,7 +76,7 @@ function createTrackItem(track, num, actions = []) {
       <div class="track-item-name">${escHtml(track.name)}</div>
       <div class="track-item-artist">${escHtml(artist)}</div>
     </div>
-    <div class="track-item-actions">${actions.map(a => `<button class="btn-icon" title="${escHtml(a.title)}">${a.icon}</button>`).join('')}</div>`;
+    <div class="track-item-actions">${spotifyLink('track', track.id, 'track-item-sp')}${actions.map(a => `<button class="btn-icon" title="${escHtml(a.title)}">${a.icon}</button>`).join('')}</div>`;
   actions.forEach((a, i) => item.querySelectorAll('.track-item-actions .btn-icon')[i]?.addEventListener('click', e => { e.stopPropagation(); a.action(); }));
   return item;
 }
@@ -75,7 +98,8 @@ function renderShuffleLog() {
       <div class="track-item-info">
         <div class="track-item-name">${escHtml(entry.trackName)}</div>
         <div style="font-size:0.72rem;color:var(--text3);margin-top:2px">${escHtml(entry.artistName)} &nbsp;<span style="color:var(--accent);font-weight:600">${escHtml(entry.reason)}</span></div>
-      </div>`;
+      </div>
+      <div class="track-item-actions">${spotifyLink('track', entry.trackId, 'track-item-sp')}</div>`;
     list.appendChild(item);
   });
 }
@@ -98,21 +122,21 @@ function renderStats() {
   const totalMs = plays.reduce((s, p) => s + (p.duration || 0), 0);
   document.getElementById('stat-total-time').textContent  = totalMs >= 3600000 ? (totalMs/3600000).toFixed(1)+'h' : Math.round(totalMs/60000)+'m';
 
-  const artistCounts = {};
-  plays.forEach(p => { if (p.artistName) artistCounts[p.artistName] = (artistCounts[p.artistName]||0)+1; });
-  renderStatsBars('stats-top-artists', artistCounts, 5);
+  const artistCounts = {}, artistIds = {};
+  plays.forEach(p => { if (p.artistName) { artistCounts[p.artistName] = (artistCounts[p.artistName]||0)+1; if (p.artistId) artistIds[p.artistName] = p.artistId; } });
+  renderStatsBars('stats-top-artists', artistCounts, 5, artistIds);
 
-  const songCounts = {}, songArtists = {};
-  plays.forEach(p => { if (!p.trackName) return; songCounts[p.trackName]=(songCounts[p.trackName]||0)+1; if(p.artistName) songArtists[p.trackName]=p.artistName; });
+  const songCounts = {}, songArtists = {}, songIds = {};
+  plays.forEach(p => { if (!p.trackName) return; songCounts[p.trackName]=(songCounts[p.trackName]||0)+1; if(p.artistName) songArtists[p.trackName]=p.artistName; if (p.trackId) songIds[p.trackName]=p.trackId; });
   const expandBtn = document.getElementById('stats-songs-expand');
   const expanded  = expandBtn?.dataset.expanded === '1';
-  renderStatsBarsWithArtist('stats-top-songs', songCounts, songArtists, expanded ? 999 : 5);
+  renderStatsBarsWithArtist('stats-top-songs', songCounts, songArtists, expanded ? 999 : 5, songIds);
   if (expandBtn) expandBtn.textContent = expanded ? (I18N.getLang()==='de'?'Weniger':'Show less') : (I18N.getLang()==='de'?'Alle anzeigen':'Show all');
 
   renderSessionsChart(plays);
 }
 
-function renderStatsBarsWithArtist(id, counts, artists, limit) {
+function renderStatsBarsWithArtist(id, counts, artists, limit, ids = {}) {
   const el = document.getElementById(id);
   if (!el) return;
   const sorted = Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0, limit);
@@ -121,20 +145,20 @@ function renderStatsBarsWithArtist(id, counts, artists, limit) {
     <div class="stat-bar-item">
       <div class="stat-bar-label">
         <span title="${escHtml(name)}">${escHtml(name)}${artists[name]?`<span style="color:var(--text3);font-weight:400"> · ${escHtml(artists[name])}</span>`:''}</span>
-        <span style="flex-shrink:0">${count}×</span>
+        <span style="flex-shrink:0">${spotifyLink('track', ids[name], 'stat-sp')}${count}×</span>
       </div>
       <div class="stat-bar-track"><div class="stat-bar-fill" style="width:${(count/max*100).toFixed(1)}%"></div></div>
     </div>`).join('');
 }
 
-function renderStatsBars(id, counts, limit) {
+function renderStatsBars(id, counts, limit, ids = {}) {
   const el = document.getElementById(id);
   if (!el) return;
   const sorted = Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0, limit);
   const max    = sorted[0]?.[1] || 1;
   el.innerHTML = sorted.map(([name, count]) => `
     <div class="stat-bar-item">
-      <div class="stat-bar-label"><span>${escHtml(name)}</span><span>${count}×</span></div>
+      <div class="stat-bar-label"><span>${escHtml(name)}</span><span>${spotifyLink('artist', ids[name], 'stat-sp')}${count}×</span></div>
       <div class="stat-bar-track"><div class="stat-bar-fill" style="width:${(count/max*100).toFixed(1)}%"></div></div>
     </div>`).join('');
 }

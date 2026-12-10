@@ -31,11 +31,19 @@ const SpotifyAPI = (() => {
   // 30 s, 60 s, 120 s … (max. 15 min) — nach jeder Sperre nur EINE Testanfrage.
   const BACKOFF_BASE = 30;     // Sekunden
   const BACKOFF_MAX  = 900;
+  // Kontingent (seit Juli 2026, v1.10.0): 429 mit error.reason = "QUOTA_EXCEEDED". Zählt pro
+  // Developer-Account und Gruppe von Endpunkten („Buckets", nicht veröffentlicht), Sperren
+  // dauern bis ~24 h. Am 08.12.2026 war das Laden von Alben gesperrt, Abspielen ging weiter.
+  // Deshalb sperren wir nur die betroffene Gruppe — und fragen selten nach: ohne lesbares
+  // Retry-After (Browser) nach 30 min, dann 60, 120 … max. 4 h.
+  const QUOTA_PAUSE     = 30 * 60000;
+  const QUOTA_PAUSE_MAX = 4 * 3600e3;
 
   let _accessToken = null, _tokenExpiry = 0, _refreshToken = null;
   let _clientId = null, _redirectUri = null;
   // Drossel: _nextSlot = frühester Zeitpunkt für die nächste Anfrage, _blockedUntil = Sperre nach 429
   let _interval = MIN_INTERVAL, _nextSlot = 0, _blockedUntil = 0, _relaxAt = 0, _failures = 0, _consec429 = 0, _epoch = 0;
+  const _quota = new Map(); // Endpunktgruppe → { until, n } (Kontingent aufgebraucht)
   let _userMarket = localStorage.getItem('as_market') || 'DE'; // Fallback DE
   const _albumCache = new Map();
   const _trackCache = new Map(); // albumId → { tracks: [...], ts }
@@ -199,7 +207,7 @@ const SpotifyAPI = (() => {
 
   // Bekanntes Sperrende übernehmen: Der Playlist-Job auf dem Server setzt damit nach einem
   // Neustart seine eigene Sperre fort, ohne erst nachzufragen. Nicht für die App im Browser:
-  // Spotify sperrt pro Freigabe (Server-Zugang gesperrt ≠ Browser gesperrt, v1.9.2).
+  // eine Sperre des Server-Jobs heißt nicht, dass der Browser gesperrt ist (v1.9.2).
   // Höchstens 48 h, damit ein falscher Wert nichts dauerhaft lahmlegt.
   function adoptRateLimit(until) {
     const t = Math.min(Number(until) || 0, Date.now() + 48 * 3600e3);
@@ -222,6 +230,30 @@ const SpotifyAPI = (() => {
     _interval = Math.min(Math.max(_interval * 2, MIN_INTERVAL), MAX_INTERVAL);
     _relaxAt = Date.now() + wait * 1000 + RELAX_AFTER;
     return wait;
+  }
+
+  // Gruppe einer Anfrage für das Kontingent: /artists/…, /albums/…, /search, /playlists/…,
+  // /me/player/… → „player", /me/library → „library", /me → „me"
+  function _groupOf(endpoint) {
+    const seg = String(endpoint).replace(/^https?:\/\/[^/]+/, '').replace(/^\/v1(?=\/)/, '').split('?')[0].split('/').filter(Boolean);
+    if (seg[0] === 'me') return seg[1] === 'player' ? 'player' : (seg[1] || 'me');
+    return seg[0] || 'other';
+  }
+  function _quotaUntil(group) { const q = _quota.get(group); return q && q.until > Date.now() ? q.until : 0; }
+  // Kontingent aufgebraucht: Gruppe sperren — Retry-After, wenn lesbar (Server), sonst Pause mit Verdopplung
+  function _onQuota(group, res) {
+    const ra = parseInt(res.headers.get('Retry-After') || '', 10);
+    const n = (_quota.get(group)?.n || 0) + 1;
+    const wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 48 * 3600e3) : Math.min(QUOTA_PAUSE * 2 ** (n - 1), QUOTA_PAUSE_MAX);
+    const until = Date.now() + wait;
+    _quota.set(group, { until, n });
+    console.warn(`[API] Spotify-Kontingent aufgebraucht (${group}) — Anfragen dieser Art pausieren bis ${new Date(until).toLocaleString()}${Number.isFinite(ra) ? ` (Retry-After ${ra}s)` : ''}`);
+    return until;
+  }
+  function _quotaError(group, until) {
+    const e = _httpError(429, `Quota exceeded (${group})`);
+    e.quota = true; e.group = group; e.retryAt = until;
+    return e;
   }
 
   // Fehler mit HTTP-Status, damit die App gezielt reagieren kann (z.B. 404 = Gerät weg)
@@ -253,6 +285,14 @@ const SpotifyAPI = (() => {
   }
 
   async function _request(endpoint, options, retryCount) {
+    // Kontingent dieser Gruppe aufgebraucht: gar nicht erst fragen (Browser: sofort melden,
+    // Server-Job mit LONG_BLOCK = ∞: abwarten)
+    const group = _groupOf(endpoint);
+    const qUntil = _quotaUntil(group);
+    if (qUntil) {
+      if (qUntil - Date.now() > LONG_BLOCK) throw _quotaError(group, qUntil);
+      await _sleep(qUntil - Date.now());
+    }
     await _throttle();
     const token = await getToken();
     if (!token) throw new Error('NOT_AUTHENTICATED');
@@ -268,6 +308,12 @@ const SpotifyAPI = (() => {
     }
     if (res.status !== 429) _consec429 = 0;
     if (res.status === 429) {
+      const body = await res.json().catch(() => null);
+      if (body?.error?.reason === 'QUOTA_EXCEEDED') {
+        const until = _onQuota(group, res);
+        if (until - Date.now() > LONG_BLOCK) throw _quotaError(group, until);
+        return _request(endpoint, options, retryCount); // wartet oben das Ende ab
+      }
       const wait = _onRateLimit(res);
       console.warn(`[API] Rate limited — alle Anfragen pausieren ${wait}s, Abstand jetzt ${_interval} ms (Versuch ${retryCount + 1}/3)`);
       // Der nächste Versuch wartet in _throttle() die Sperre ab — oder meldet sie sofort, wenn sie lang ist
@@ -279,6 +325,7 @@ const SpotifyAPI = (() => {
       if (d.error?.reason === 'PREMIUM_REQUIRED') throw _httpError(403, 'PREMIUM_REQUIRED');
       throw _httpError(403, `Forbidden: ${d.error?.message||res.status}`);
     }
+    if (_quota.has(group)) _quota.delete(group); // Gruppe geht wieder
     if (res.status === 204 || res.status === 202) return null;
     if (!res.ok) { const d = await res.json().catch(()=>({})); throw _httpError(res.status, `HTTP ${res.status}: ${JSON.stringify(d)}`); }
     // Manche Endpunkte antworten 200 ohne Inhalt (PUT /playlists/{id}, PUT /me/library)
@@ -803,7 +850,9 @@ const SpotifyAPI = (() => {
     setServerCacheUrl, loadServerCache, loadServerTrackCache, syncFetch,
     failureCount: () => _failures,
     adoptRateLimit,
-    rateLimitedFor: () => Math.max(0, _blockedUntil - Date.now()),
+    // Wie lange noch gesperrt (Rate-Limit oder Kontingent irgendeiner Gruppe), in ms
+    rateLimitedFor: () => Math.max(0, _blockedUntil - Date.now(), ...[..._quota.values()].map(q => q.until - Date.now())),
+    quotaBlocked: () => [..._quota.values()].some(q => q.until > Date.now()),
   };
 
 })();

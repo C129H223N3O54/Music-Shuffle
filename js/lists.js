@@ -112,6 +112,7 @@ function renderArtistGrid() {
         ${genre ? `<div class="artist-card-genre">${escHtml(genre)}</div>` : ''}
         <button class="artist-card-remove"   data-id="${escHtml(artist.id)}" title="${escHtml(I18N.t('msg_remove'))}">✕</button>
         <button class="artist-card-favorite ${artist.favorite ? 'active' : ''}" data-id="${escHtml(artist.id)}" title="${escHtml(I18N.t('msg_favorite'))}">⭐</button>
+        ${spotifyLink('artist', artist.id, 'card-sp')}
       `;
       grid.appendChild(card);
     });
@@ -246,6 +247,7 @@ async function showAlbumBrowser(artistId, artistName) {
         <img src="${safeUrl(img)}" alt="${escHtml(album.name)}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px"/>
         <div style="font-size:0.72rem;font-weight:600;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(album.name)}">${escHtml(album.name)}</div>
         <div style="font-size:0.65rem;color:var(--text3)">${escHtml(year)}</div>
+        ${spotifyLink('album', album.id, 'card-sp')}
       `;
       if (!added) {
         card.addEventListener('click', () => {
@@ -310,6 +312,7 @@ function renderAlbumGrid() {
         <div class="album-card-name" title="${escHtml(album.name)}">${escHtml(album.name)}</div>
         <div class="album-card-artist">${escHtml(album.artistName)} · ${escHtml(year)}</div>
         <button class="album-card-remove" data-id="${escHtml(album.id)}" title="${escHtml(I18N.t('msg_remove'))}">✕</button>
+        ${spotifyLink('album', album.id, 'card-sp')}
       `;
       card.querySelector('.album-card-remove').addEventListener('click', e => {
         e.stopPropagation();
@@ -408,7 +411,8 @@ async function doSearch(query, resultsEl) {
         <div>
           <div class="search-result-name">${escHtml(artist.name)}</div>
           ${genres ? `<div class="search-result-genres">${escHtml(genres)}</div>` : ''}
-        </div>`;
+        </div>
+        ${spotifyLink('artist', artist.id, 'search-sp')}`;
       item.addEventListener('click', () => {
         if (_selectedArtists.has(artist.id)) { _selectedArtists.delete(artist.id); item.classList.remove('selected'); }
         else { _selectedArtists.set(artist.id, artist); item.classList.add('selected'); }
@@ -458,7 +462,7 @@ function setupAlbumArtistSearch() {
           const item = document.createElement('div');
           item.className = 'search-result-item';
           const img = artist.images?.slice(-1)[0]?.url || '';
-          item.innerHTML = `<img src="${safeUrl(img)}" alt="" /><div class="search-result-name">${escHtml(artist.name)}</div>`;
+          item.innerHTML = `<img src="${safeUrl(img)}" alt="" /><div class="search-result-name">${escHtml(artist.name)}</div>${spotifyLink('artist', artist.id, 'search-sp')}`;
           item.addEventListener('click', () => { input.value = ''; clearBtn.classList.add('hidden'); results.classList.add('hidden'); showAlbumBrowser(artist.id, artist.name); });
           results.appendChild(item);
         });

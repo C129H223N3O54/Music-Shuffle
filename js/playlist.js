@@ -365,7 +365,7 @@ function _lpApplyJob(job, { live = false } = {}) {
   if (job.status === 'running') _lpShow('running', { n, total, text: I18N.t('lp_srv_collecting', { n, total }) });
   else if (job.status === 'waiting') {
     // Nur der Server-Zugang ist gesperrt — die App selbst spielt normal weiter
-    _lpShow('running', { n, total, text: I18N.t('lp_srv_waiting', { n, total, when: _lpWhen(job.waitUntil) }) });
+    _lpShow('running', { n, total, text: I18N.t(job.waitReason === 'quota' ? 'lp_srv_quota' : 'lp_srv_waiting', { n, total, when: _lpWhen(job.waitUntil) }) });
   }
   else if (job.status === 'saving') _lpShow('saving', { n, total, text: I18N.t('lp_saving') });
   else if (job.status === 'done') {

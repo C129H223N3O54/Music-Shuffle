@@ -320,6 +320,28 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
       `vergangen übernommen ${past}, 1 h übernommen ${ok}, Anfrage → ${e?.status} (${n} an Spotify), Rest ${Math.round(api.rateLimitedFor() / 60000)} min, 30 Tage → ${Math.round(capped / 3600e3)} h`);
   }
 
+  // L26 — Kontingent (429 + reason QUOTA_EXCEEDED, v1.10.0): nur die betroffene Gruppe wird gesperrt
+  //        (Browser ohne Retry-After: 30 min, dann ×2), keine Wiederholungen, andere Gruppen laufen weiter;
+  //        ein normales 429 ohne reason bleibt beim alten Weg
+  {
+    let quotaHits = 0;
+    const { api, calls } = makeApi([
+      [/\/search/, () => { quotaHits++; return resp(429, { error: { status: 429, message: 'Too many requests', reason: 'QUOTA_EXCEEDED' } }); }],
+      [/\/me\/player\/devices/, () => resp(200, { devices: [{ id: 'D1' }] })],
+    ]);
+    const t0 = Date.now();
+    const e1 = await api.searchArtists('Robse').catch(err => err);
+    const n1 = calls.length;
+    const e2 = await api.searchArtists('Hiraes').catch(err => err);    // gleiche Gruppe → ohne Anfrage
+    const n2 = calls.length;
+    const devices = await api.getDevices().catch(err => err);            // andere Gruppe → geht raus
+    const left = api.rateLimitedFor();
+    check('L26 QUOTA_EXCEEDED: nur die Gruppe gesperrt (30 min), keine Wiederholung, andere Gruppe läuft, quotaBlocked',
+      e1?.quota === true && e1.status === 429 && e1.group === 'search' && Math.abs(e1.retryAt - t0 - 30 * 60000) < 5000 && quotaHits === 1 && n1 === 1
+        && e2?.quota === true && n2 === n1 && Array.isArray(devices) && devices.length === 1 && api.quotaBlocked() && left > 29 * 60000 && left <= 30 * 60000,
+      `1. Fehler ${e1?.message} (quota ${e1?.quota}, +${Math.round((e1?.retryAt - t0) / 60000)} min), Spotify-Anfragen ${n1} → ${n2}, Geräte ${Array.isArray(devices) ? devices.length : devices?.message}, noch ${Math.round(left / 60000)} min`);
+  }
+
   // L11 — Login fragt die Playlist-Berechtigungen an
   {
     const { api, win } = makeApi([], { loggedIn: false });

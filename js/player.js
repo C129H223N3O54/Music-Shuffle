@@ -222,6 +222,13 @@ function renderNowPlaying(track) {
   document.getElementById('fs-track').textContent  = track.name;
   document.getElementById('fs-artist').textContent = track.artist;
   document.getElementById('fs-bg').style.backgroundImage = cssUrl(track.albumArt);
+  // Links zurück zu Spotify (Developer Policy)
+  setSpotifyHref('track-name', 'track', track.id);
+  setSpotifyHref('track-artist', 'artist', track.artistId);
+  setSpotifyHref('track-album', 'album', track.albumId);
+  setSpotifyHref('album-art-link', 'album', track.albumId);
+  setSpotifyHref('fs-track', 'track', track.id);
+  setSpotifyHref('fs-artist', 'artist', track.artistId);
   document.title = `${track.name} · ${track.artist} — Music Shuffle`;
 }
 

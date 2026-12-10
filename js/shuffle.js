@@ -157,14 +157,14 @@ async function doShuffle() {
     const source = chooseSource(list);
     const { track, artistName, reason } = await fetchTrackFor(source, list);
     if (track) {
-      State.shuffleLog.unshift({ trackName: track.name, artistName, reason, ts: Date.now() });
+      State.shuffleLog.unshift({ trackId: track.id, trackName: track.name, artistName, reason, ts: Date.now() });
       if (State.shuffleLog.length > 20) State.shuffleLog.pop();
     }
 
     if (!track) {
       // Kein Track, weil Spotify gerade sperrt (manche Suchen fangen den 429 ab)? Dann die
       // Sperr-Meldung mit Ende zeigen und danach neu versuchen — nicht „kein Track gefunden“
-      if (SpotifyAPI.rateLimitedFor() > 0) { handlePlaybackError(new Error('Rate limit')); return; }
+      if (SpotifyAPI.rateLimitedFor() > 0) { handlePlaybackError(Object.assign(new Error('Rate limit'), { quota: SpotifyAPI.quotaBlocked() })); return; }
       showToast(I18N.t('toast_no_track'), 'info'); return;
     }
     if (State.autoSkip && track.duration_ms && track.duration_ms < State.autoSkipMin * 1000) {
@@ -397,12 +397,13 @@ function handlePlaybackError(err) {
     showLoginScreen();
   } else if (err.message?.includes('No active device')) {
     showToast(I18N.t('toast_device_none'), 'error');
-  } else if (err.message?.includes('Rate limit')) {
+  } else if (err.quota || err.message?.includes('Rate limit') || err.message?.includes('Quota exceeded')) {
     if (_rateLimitRetryTimer) return;
     // Nicht vor Ende der Spotify-Pause erneut versuchen (sonst nur Fehlermeldungen im 35-s-Takt)
     const delay = Math.max(35000, SpotifyAPI.rateLimitedFor() + 1000);
-    // Längere Pause (Backoff)? Dann sagen, wann der nächste Versuch kommt
-    showToast(delay > 60000 ? I18N.t('msg_rate_limit_until', { when: _lpWhen(Date.now() + delay) }) : I18N.t('msg_rate_limit'), 'info');
+    // Kontingent aufgebraucht bzw. längere Pause: sagen, wann der nächste Versuch kommt
+    const when = _lpWhen(Date.now() + delay);
+    showToast(err.quota ? I18N.t('msg_quota', { when }) : delay > 60000 ? I18N.t('msg_rate_limit_until', { when }) : I18N.t('msg_rate_limit'), 'info');
     console.warn(`[Playback] Rate limit — retry in ${Math.round(delay / 1000)}s`);
     _rateLimitRetryTimer = setTimeout(() => {
       _rateLimitRetryTimer = null;
