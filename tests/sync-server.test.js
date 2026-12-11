@@ -17,10 +17,11 @@ fs.writeFileSync(F('tracks.json'), JSON.stringify({ cache: {
   WEEKS: { ts: Date.now() - 10 * DAY, tracks: [{ id: 't3', name: 'Zehn Tage' }] },
   OLD:   { ts: Date.now() - 31 * DAY, tracks: [{ id: 't2', name: 'Alt' }] },
 } }, null, 2));
-// Album-Listen pro Artist gelten weiterhin 24 h (neue Releases)
+// Album-Listen pro Artist: nach 24 h fragt die App neu, der Server hält sie 30 Tage als Reserve (v1.11.0)
 fs.writeFileSync(F('cache.json'), JSON.stringify({ cache: {
-  ARTNEW: { ts: Date.now(), albums: [{ id: 'X1', name: 'Neu', total_tracks: 1 }] },
-  ARTOLD: { ts: Date.now() - 2 * DAY, albums: [{ id: 'X2', name: 'Alt', total_tracks: 1 }] },
+  ARTNEW:   { ts: Date.now(), albums: [{ id: 'X1', name: 'Neu', total_tracks: 1 }] },
+  ARTSTALE: { ts: Date.now() - 2 * DAY, albums: [{ id: 'X3', name: 'Zwei Tage', total_tracks: 1 }] },
+  ARTOLD:   { ts: Date.now() - 31 * DAY, albums: [{ id: 'X2', name: 'Alt', total_tracks: 1 }] },
 } }));
 
 function start(extraEnv = {}, port = PORT, dir = DIR) {
@@ -48,8 +49,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const disk = fs.readFileSync(F('tracks.json'), 'utf8');
     const d = JSON.parse(disk);
     const a = JSON.parse(fs.readFileSync(F('cache.json'), 'utf8'));
-    check('S1 Start: abgelaufene Einträge entfernt (Songlisten nach 30 Tagen, Album-Listen nach 24 h), Tracks verschlankt, kompakt',
-      d.cache.FRESH && d.cache.WEEKS && !d.cache.OLD && a.cache.ARTNEW && !a.cache.ARTOLD && !('available_markets' in d.cache.FRESH.tracks[0]) && !disk.includes('\n  '),
+    check('S1 Start: abgelaufene Einträge entfernt (Songlisten und Album-Listen nach 30 Tagen), Tracks verschlankt, kompakt',
+      d.cache.FRESH && d.cache.WEEKS && !d.cache.OLD && a.cache.ARTNEW && a.cache.ARTSTALE && !a.cache.ARTOLD && !('available_markets' in d.cache.FRESH.tracks[0]) && !disk.includes('\n  '),
       `Songlisten: ${Object.keys(d.cache).join(',')}, Album-Listen: ${Object.keys(a.cache).join(',')}, Größe ${disk.length} B`);
   }
 
@@ -114,7 +115,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // S6 Health mit Zählern
   {
     const h = await req('GET', '/api/health');
-    check('S6 Health zeigt trackHistory/albumCache/trackCache', h.json.status === 'ok' && h.json.trackHistory === 1 && h.json.albumCache === 2 && h.json.trackCache >= 2, // albumCache: A1 (S3) + ARTNEW (Seed)
+    check('S6 Health zeigt trackHistory/albumCache/trackCache', h.json.status === 'ok' && h.json.trackHistory === 1 && h.json.albumCache === 3 && h.json.trackCache >= 2, // albumCache: A1 (S3) + ARTNEW + ARTSTALE (Seed)
       JSON.stringify(h.json));
   }
 

@@ -84,7 +84,7 @@ const JOB_MIN_INTERVAL  = Number(process.env.JOB_MIN_INTERVAL_MS) >= 0 && proces
 const AUTH_TTL = Number(process.env.AUTH_TTL_MS) > 0 ? Number(process.env.AUTH_TTL_MS) : 10 * 60000;
 const AUTH_ENABLED    = ALLOWED_USERS.length > 0;
 
-const CACHE_TTL     = 24 * 60 * 60 * 1000;   // Album-Listen pro Artist — wie im Client
+const CACHE_TTL     = 24 * 60 * 60 * 1000;   // Album-Listen pro Artist — wie im Client (danach fragt die App neu)
 const TRACK_CACHE_TTL = 30 * CACHE_TTL;      // Songlisten pro Album ändern sich praktisch nie — wie im Client
 const GZIP_MIN      = 16 * 1024;             // größere JSON-Antworten (v.a. /api/tracks) komprimiert senden
 const MAX_BODY      = 20 * 1024 * 1024;      // 20 MB
@@ -188,7 +188,9 @@ function createCacheStore(file, field, slim, ttl) {
   };
 }
 
-const albumCache = createCacheStore(CACHE_FILE,  'albums', slimAlbum, CACHE_TTL);
+// Album-Listen bleiben 30 Tage als Reserve (v1.11.0): Die App fragt nach 24 h neu, nutzt aber die
+// alte Liste, wenn Spotify nicht antwortet (Kontingent) — sonst fehlen Künstler und die Queue läuft leer
+const albumCache = createCacheStore(CACHE_FILE,  'albums', slimAlbum, TRACK_CACHE_TTL);
 const trackCache = createCacheStore(TRACKS_FILE, 'tracks', slimTrack, TRACK_CACHE_TTL);
 
 // ── PLAYLIST FÜR UNTERWEGS AUF DEM SERVER (v1.9.0) ───────

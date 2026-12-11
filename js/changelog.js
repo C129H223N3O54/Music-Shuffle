@@ -10,6 +10,10 @@ const CHANGELOG = [
     version: '1.11.0',
     date: '2026-12-11',
     label: { de: 'Playlist aktualisieren oder neu', en: 'Update or New Playlist' },
+    fixed: {
+      de: ['Bei aufgebrauchtem Spotify-Kontingent spielte Shuffle oft nur einen Song und die Queue lief leer. Jetzt nimmt Shuffle während der Sperre nur Künstler aus dem Cache, und ältere Albumlisten bleiben 30 Tage als Reserve'],
+      en: ['With the Spotify quota used up, shuffle often played just one song and the queue ran empty. Now shuffle only picks cached artists during the block, and older album lists stay as a reserve for 30 days'],
+    },
     added: {
       de: ['Playlist für unterwegs: Ist schon eine Playlist verknüpft, fragt der Dialog „Bestehende aktualisieren“ oder „Neue erstellen“. Neu heißt: Die bisherige bleibt unverändert in Spotify, aktualisiert wird künftig die neue — sie wird hochgezählt, z. B. „Music Shuffle – Metal (2)“'],
       en: ['Playlist to go: if a playlist is already linked, the dialog asks "Update existing" or "Create new". New means: the previous one stays unchanged in Spotify, future updates go to the new one — it is numbered, e.g. "Music Shuffle – Metal (2)"'],

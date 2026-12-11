@@ -282,7 +282,7 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
   }
 
   // L24 — Cache-Lebensdauer: Songlisten pro Album 30 Tage (ändern sich praktisch nie),
-  //        Album-Listen pro Artist weiter 24 h (neue Releases)
+  //        Album-Listen pro Artist: nach 24 h neu fragen (neue Releases), ältere bleiben als Reserve (v1.11.0)
   {
     const DAY = 24 * 3600e3, now = Date.now();
     const tr = id => ({ id, name: id, uri: 'spotify:track:' + id, duration_ms: 1, artists: [{ id: 'A1', name: 'A' }] });
@@ -290,6 +290,7 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
       [/\/api\/tracks$/, () => resp(200, { cache: { W10: { ts: now - 10 * DAY, tracks: [tr('t10')] }, W31: { ts: now - 31 * DAY, tracks: [tr('t31')] } } })],
       [/\/api\/cache$/, () => resp(200, { cache: { ART1: { ts: now - 2 * DAY, albums: [{ id: 'X', name: 'X', total_tracks: 1 }] } } })],
       [/\/albums\/\w+\/tracks/, () => resp(200, { items: [tr('neu')] })],
+      [/\/artists\/ART1\/albums/, () => resp(200, { items: [{ id: 'Y', name: 'Y', album_type: 'album', total_tracks: 1, images: [] }] })],
     ]);
     api.setServerCacheUrl('https://sync.test');
     await api.loadServerTrackCache();
@@ -299,9 +300,11 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
     const n1 = calls.filter(c => c.url.includes('api.spotify.com')).length;
     await api.getAlbumTracks('W31');
     const n2 = calls.filter(c => c.url.includes('api.spotify.com')).length;
-    check('L24 Cache: 10 Tage alte Songliste kommt aus dem Cache (keine Spotify-Anfrage), 31 Tage alte wird neu geladen, Album-Liste von vorgestern nicht übernommen',
-      t10[0]?.id === 't10' && n1 === n0 && n2 === n1 + 1 && albumsLoaded === false,
-      `10 Tage: ${n1 - n0} Anfragen (${t10[0]?.id}), 31 Tage: ${n2 - n1} Anfrage, Album-Liste 2 Tage alt übernommen: ${albumsLoaded}`);
+    const albums = await api.getArtistAlbumsFull('ART1');
+    const n3 = calls.filter(c => c.url.includes('api.spotify.com')).length;
+    check('L24 Cache: 10 Tage alte Songliste aus dem Cache, 31 Tage alte neu geladen; Album-Liste von vorgestern als Reserve übernommen, beim Benutzen neu gefragt',
+      t10[0]?.id === 't10' && n1 === n0 && n2 === n1 + 1 && albumsLoaded === true && n3 === n2 + 1 && albums.map(a => a.id).join() === 'Y',
+      `10 Tage: ${n1 - n0} Anfragen (${t10[0]?.id}), 31 Tage: ${n2 - n1} Anfrage, Album-Liste 2 Tage alt übernommen: ${albumsLoaded}, beim Benutzen ${n3 - n2} Anfrage → ${albums.map(a => a.id)}`);
   }
 
   // L25 — Sperrende vom Server übernehmen (v1.9.1): bis dahin keine einzige Anfrage, Vergangenes
@@ -340,6 +343,40 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
       e1?.quota === true && e1.status === 429 && e1.group === 'search' && Math.abs(e1.retryAt - t0 - 30 * 60000) < 5000 && quotaHits === 1 && n1 === 1
         && e2?.quota === true && n2 === n1 && Array.isArray(devices) && devices.length === 1 && api.quotaBlocked() && left > 29 * 60000 && left <= 30 * 60000,
       `1. Fehler ${e1?.message} (quota ${e1?.quota}, +${Math.round((e1?.retryAt - t0) / 60000)} min), Spotify-Anfragen ${n1} → ${n2}, Geräte ${Array.isArray(devices) ? devices.length : devices?.message}, noch ${Math.round(left / 60000)} min`);
+  }
+
+  // L27 — Kontingent beim Shuffle (v1.11.0): abgelaufene Albumliste wird weiter genutzt, wenn Spotify
+  //        Künstler-Abfragen sperrt; ohne Cache ist der Künstler „nicht nutzbar"; fehlt eine Songliste
+  //        wegen Sperre, wird die Song-Sperre NICHT zurückgesetzt (Diskografie ist nicht erschöpft)
+  {
+    let artistsQuota = false, artistCalls = 0;
+    const quota = () => resp(429, { error: { status: 429, message: 'Too many requests', reason: 'QUOTA_EXCEEDED' } });
+    const { api } = makeApi([
+      [/\/artists\/A1\/albums/, () => { artistCalls++; return artistsQuota ? quota() : resp(200, { items: [album('AL1', 'Album', 2), album('AL2', 'Zweites', 2)] }); }],
+      [/\/albums\/AL1\/tracks/, () => resp(200, { items: [track('T1', 'Song 1'), track('T2', 'Song 2')] })],
+      [/\/albums\/AL2\/tracks/, () => quota()],
+      [/\/api\/token/, () => resp(200, { access_token: 'AT2', expires_in: 3600 * 48, refresh_token: 'RT2' })], // nach dem Zeitsprung
+    ]);
+    await api.getArtistAlbumsFull('A1');                                              // Albumliste cachen
+    const first = await api.getAlbumTracks('AL1', { id: 'AL1', name: 'Album' });       // nur AL1-Songs cachen
+    const realNow = Date.now;
+    let second, third, c2, c3, usableA1, usableA9, lock;
+    try {
+      Date.now = () => realNow() + 25 * 3600e3;                                        // Albumliste abgelaufen
+      artistsQuota = true;
+      second = await api.getRandomTrack('A1', {}, new Set(), new Set(), false, {});    // fragt → 429 → alte Liste
+      c2 = artistCalls;
+      third = await api.getRandomTrack('A1', {}, new Set(), new Set(), false, {});     // gesperrt → ohne Anfrage
+      c3 = artistCalls;
+      usableA1 = api.canUseArtist('A1'); usableA9 = api.canUseArtist('A9');
+      const hist = { A1: ['T1', 'T2'] };                                                // AL1 komplett gespielt, AL2 gesperrt
+      const fourth = await api.getRandomTrack('A1', {}, new Set(), new Set(), false, hist);
+      lock = { track: fourth, hist: hist.A1.join() };
+    } finally { Date.now = realNow; }
+    check('L27 Kontingent: alte Albumliste weiter genutzt (1× gefragt), nicht gecachter Künstler nicht nutzbar, Song-Sperre bleibt',
+      first.length === 2 && ['T1', 'T2'].includes(second?.id) && ['T1', 'T2'].includes(third?.id) && c2 === 2 && c3 === 2 && usableA1 === true && usableA9 === false
+        && lock.track === null && lock.hist === 'T1,T2',
+      `AL1 ${first.length} Songs, abgelaufen+gesperrt: ${second?.id} (Künstler-Anfragen ${c2}), danach ${third?.id} (${c3}), nutzbar A1 ${usableA1} / A9 ${usableA9}, alles gespielt → ${lock.track?.id ?? null}, Sperre ${lock.hist}`);
   }
 
   // L11 — Login fragt die Playlist-Berechtigungen an

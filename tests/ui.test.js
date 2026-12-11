@@ -613,15 +613,17 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     {
       await page.click('#list-options-btn');
       await page.click('#list-playlist-btn');
-      await page.waitForFunction(() => document.getElementById('lp-start').textContent === 'Aktualisieren', null, { timeout: 5000 }).catch(() => {});
+      // warten, bis der Server-Zugang abgefragt ist — vorher ist „Erstellen“ gesperrt
+      await page.waitForFunction(() => { const b = document.getElementById('lp-start'); return b.textContent === 'Aktualisieren' && !b.disabled; }, null, { timeout: 5000 }).catch(() => {});
       const before35 = await page.evaluate(() => ({ shown: !document.getElementById('lp-choice').classList.contains('hidden'),
         checked: document.querySelector('input[name="lp-target"]:checked')?.value, btn: document.getElementById('lp-start').textContent }));
       await page.click('input[name="lp-target"][value="new"]');
       const btn35 = await page.textContent('#lp-start');
-      srv.posted = null;
+      const postReq = page.waitForRequest(r => r.url().endsWith('/api/playlist-job') && r.method() === 'POST', { timeout: 8000 }).catch(() => null);
       await page.click('#lp-start');
+      const pr = await postReq;
+      const posted = pr ? JSON.parse(pr.postData() || '{}') : null;
       await page.waitForFunction(() => !document.getElementById('lp-min').classList.contains('hidden'), null, { timeout: 5000 }).catch(() => {});
-      const posted = srv.posted;
       await page.click('#lp-cancel').catch(() => {});
       await page.waitForTimeout(300);
       check('U35 Server: „Neue erstellen“ schickt die Liste ohne playlistId und mit Nummer 2, Standard war „aktualisieren“',
@@ -665,6 +667,7 @@ async function setupPage(context, { preloadAuth = true } = {}) {
 
     // U33 Kontingent aufgebraucht (429 + QUOTA_EXCEEDED) beim Laden eines Künstlers: Meldung mit nächstem
     //     Versuch (30 min), weitere Künstler-Anfragen gehen nicht raus, Geräte (andere Gruppe) schon
+    await page.evaluate(async () => { await SpotifyAPI.getArtistAlbumsFull('A1'); await SpotifyAPI.getAlbumTracks('AL1', { id: 'AL1', name: 'Harlekin' }); }); // für U36
     QUOTA = true;
     await page.evaluate(() => {
       document.querySelectorAll('.toast').forEach(t => t.remove());
@@ -686,6 +689,27 @@ async function setupPage(context, { preloadAuth = true } = {}) {
       /Spotify-Kontingent aufgebraucht — neuer Versuch (heute|morgen) um \d\d:\d\d Uhr \(in (29|30) Min\.\)/.test(quotaToast) && artistReq.length === 1 && lateArtist === 0
         && typeof devices === 'number' && blocked.q && blocked.min === 30,
       `Toast „${quotaToast}", Künstler-Anfragen ${artistReq.length} (danach ${lateArtist}), Geräte ${devices}, gesperrt ${JSON.stringify(blocked)}`);
+
+    // U36 Kontingent aufgebraucht, Liste mit gecachtem (A1) und nicht gecachtem Künstler (Q1): Shuffle nimmt nur
+    //     A1 (aus dem Cache), spielt und füllt die Queue — sie läuft nicht leer (v1.11.0)
+    await page.evaluate(() => {
+      if (_rateLimitRetryTimer) { clearTimeout(_rateLimitRetryTimer); _rateLimitRetryTimer = null; }
+      document.querySelectorAll('.toast').forEach(t => t.remove());
+      State.queue = [];
+      State.lists.find(x => x.id === 'q1').artists.push({ id: 'A1', name: 'ROBSE', images: [], genres: [] });
+    });
+    const q36 = requests.length;
+    await page.evaluate(() => doShuffle());
+    await page.evaluate(() => fillQueue());                    // läuft sonst erst 20 s nach dem Shuffle
+    await page.waitForFunction(() => State.queue.length > 0, null, { timeout: 8000 }).catch(() => {});
+    const r36 = await page.evaluate(() => ({ queue: State.queue.length, qArtists: [...new Set(State.queue.map(t => t.artistId))].join(),
+      toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }));
+    const req36 = requests.slice(q36);
+    const plays36 = req36.filter(r => r.url.includes('/me/player/play')).length;
+    const q1Req = req36.filter(r => /\/artists\/Q1\//.test(r.url)).length;
+    check('U36 Kontingent: Shuffle nimmt nur Künstler aus dem Cache, spielt und füllt die Queue, fragt den gesperrten Künstler nicht an',
+      plays36 >= 1 && r36.queue > 0 && r36.qArtists === 'A1' && q1Req === 0 && !/Kontingent/.test(r36.toast),
+      `Abspielen ${plays36}×, Queue ${r36.queue} (${r36.qArtists}), Anfragen für Q1 ${q1Req}, Toasts „${r36.toast}"`);
     QUOTA = false;
     await context.close();
   }
