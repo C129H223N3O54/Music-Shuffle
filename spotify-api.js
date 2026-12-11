@@ -18,10 +18,16 @@ const SpotifyAPI = (() => {
   const AUTH_URL    = 'https://accounts.spotify.com/authorize';
   const TOKEN_URL   = 'https://accounts.spotify.com/api/token';
   const STORAGE_KEY = 'spotify_auth';
-  const CACHE_TTL   = 24 * 60 * 60 * 1000;      // Album-Listen pro Artist (neue Releases)
-  // Songlisten pro Album ändern sich praktisch nie. Mit 24 h war der Cache meist leer —
-  // die Playlist für unterwegs musste fast jedes Album neu laden (→ 429).
-  const TRACK_CACHE_TTL = 30 * CACHE_TTL;
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  // Wann neu gefragt wird (v1.11.0): Album-Listen pro Artist nach 7 Tagen (neue Releases; vorher
+  // 24 h — kostete bis zu ~400 Anfragen am Tag), Songlisten pro Album nach 30 Tagen (ändern sich
+  // praktisch nie).
+  const CACHE_TTL       = 7 * DAY_MS;
+  const TRACK_CACHE_TTL = 30 * DAY_MS;
+  // Einträge bleiben, bis sie erfolgreich neu geladen sind — antwortet Spotify nicht (Kontingent,
+  // Sperre, offline), gilt der alte Stand weiter. Nur nie mehr Erneuertes (z. B. Künstler, die in
+  // keiner Liste mehr stehen) fällt nach einem Jahr raus, damit der Cache nicht endlos wächst.
+  const CACHE_KEEP = 365 * DAY_MS;
   const MIN_INTERVAL = 1000;
   const MAX_INTERVAL = 4000;   // nach 429 wird der Abstand bis hierhin gestreckt
   const RELAX_AFTER  = 120000; // ohne neues 429 danach schrittweise zurück auf MIN_INTERVAL
@@ -240,6 +246,18 @@ const SpotifyAPI = (() => {
     return seg[0] || 'other';
   }
   function _quotaUntil(group) { const q = _quota.get(group); return q && q.until > Date.now() ? q.until : 0; }
+  // Länger gesperrt, als wir warten würden (Kontingent der Gruppe oder lange Pause)? Im Server-Job
+  // (LONG_BLOCK = ∞) nie — der wartet die Sperre ab, statt auf Gecachtes auszuweichen.
+  function _blockedFor(group) { return Math.max(_quotaUntil(group), _blockedUntil) - Date.now() > LONG_BLOCK; }
+  // Kann für diese Quelle gerade ein Song kommen? Während einer Sperre nur mit Daten im Cache
+  // (v1.11.0) — sonst wählt Shuffle Künstler, für die nichts geladen werden kann, und die Queue läuft leer.
+  function canUseArtist(artistId) {
+    const c = _albumCache.get(artistId);
+    if (!c) return !_blockedFor('artists');
+    return !_blockedFor('albums') || c.albums.some(a => _trackCache.has(a.id));
+  }
+  function canUseAlbum(albumId) { return _trackCache.has(albumId) || !_blockedFor('albums'); }
+  function canUseGenre() { return !_blockedFor('search') && !_blockedFor('artists'); }
   // Kontingent aufgebraucht: Gruppe sperren — Retry-After, wenn lesbar (Server), sonst Pause mit Verdopplung
   function _onQuota(group, res) {
     const ra = parseInt(res.headers.get('Retry-After') || '', 10);
@@ -371,8 +389,8 @@ const SpotifyAPI = (() => {
     if (!data?.cache) return false;
     let count = 0;
     for (const [artistId, entry] of Object.entries(data.cache)) {
-      // Nur laden wenn noch frisch (max 24h alt)
-      if (RE_SPOTIFY_ID.test(artistId) && entry?.ts && Date.now() - entry.ts < CACHE_TTL && Array.isArray(entry.albums) && entry.albums.length) {
+      // Auch abgelaufene — als Reserve, falls Spotify beim Auffrischen nicht antwortet
+      if (RE_SPOTIFY_ID.test(artistId) && entry?.ts && Date.now() - entry.ts < CACHE_KEEP && Array.isArray(entry.albums) && entry.albums.length) {
         _albumCache.set(artistId, { albums: entry.albums.map(_slimAlbum), ts: entry.ts });
         count++;
       }
@@ -408,17 +426,16 @@ const SpotifyAPI = (() => {
   }
 
   // ── TRACK CACHE ───────────────────────────────────────
-  function _isTracksCached(albumId) {
-    const c = _trackCache.get(albumId);
-    return !!(c && Date.now() - c.ts < TRACK_CACHE_TTL);
-  }
+  // Songliste da (auch eine ältere)? Für die Auswahl reicht das — aufgefrischt wird beim Laden
+  function _isTracksCached(albumId) { return _trackCache.has(albumId); }
 
   async function _getCachedTracks(albumId, albumData) {
     const cached = _trackCache.get(albumId);
     if (cached && Date.now() - cached.ts < TRACK_CACHE_TTL) return cached.tracks;
+    if (cached && _blockedFor('albums')) return cached.tracks; // gesperrt: alten Stand nehmen, nicht fragen
     if (!RE_SPOTIFY_ID.test(String(albumId))) return [];
     const data = await _fetch(`/albums/${_sid(albumId)}/tracks?limit=50&market=${_userMarket}`).catch(()=>null);
-    if (!data?.items?.length) return [];
+    if (!data?.items?.length) return cached ? cached.tracks : []; // bleibt, bis es erfolgreich neu geladen ist
     const tracks = _enrichTracks(data.items, albumData);
     const entry = { tracks, ts: Date.now() };
     _trackCache.set(albumId, entry);
@@ -435,7 +452,7 @@ const SpotifyAPI = (() => {
     if (!data?.cache) return false;
     let count = 0;
     for (const [albumId, entry] of Object.entries(data.cache)) {
-      if (RE_SPOTIFY_ID.test(albumId) && entry?.ts && Date.now() - entry.ts < TRACK_CACHE_TTL && Array.isArray(entry.tracks)) {
+      if (RE_SPOTIFY_ID.test(albumId) && entry?.ts && Date.now() - entry.ts < CACHE_KEEP && Array.isArray(entry.tracks)) {
         _trackCache.set(albumId, { tracks: entry.tracks.map(_slimTrack), ts: entry.ts });
         count++;
       }
@@ -448,6 +465,8 @@ const SpotifyAPI = (() => {
     // 1. In-Memory Cache prüfen
     const cached = _albumCache.get(artistId);
     if (cached && Date.now() - cached.ts < CACHE_TTL) return cached.albums;
+    // Abgelaufen, aber Spotify sperrt Künstler-Abfragen gerade: alte Liste nehmen, nicht fragen
+    if (cached && _blockedFor('artists')) return cached.albums;
     // 2. Spotify API abrufen
     const albums = [];
     let failed = false;
@@ -465,6 +484,10 @@ const SpotifyAPI = (() => {
     // Fehlgeschlagene oder leere Abrufe NICHT cachen — sonst wäre der Artist
     // 24h lang (auch auf allen anderen Geräten über den Sync-Server) „leer".
     if (failed || !albums.length) {
+      if (cached) { // alte Liste weiter nutzen (v1.11.0) — sonst käme für diesen Artist kein Song
+        console.warn(`[Cache] Album-Abruf für ${artistId} fehlgeschlagen — nutze Liste vom ${new Date(cached.ts).toLocaleDateString()}`);
+        return cached.albums;
+      }
       if (failed) console.warn(`[Cache] Album-Abruf für ${artistId} fehlgeschlagen — nicht gecacht`);
       return albums;
     }
@@ -636,10 +659,11 @@ const SpotifyAPI = (() => {
 
   function _keyOfTrack(t) { return _songKey(t.name) || t.id; }
 
-  async function _sampleTrack(albums, { filters, blacklist, history, onlyNew, played, useLock }) {
+  // state.unavailable: Alben übersprungen, weil Spotify gerade sperrt — „nichts gefunden" heißt dann NICHT „erschöpft"
+  async function _sampleTrack(albums, { filters, blacklist, history, onlyNew, played, useLock, state = {} }) {
     const raw = new Map(), known = new Map(), failed = new Set();
     const addKnown = (album, tracks) => { raw.set(album.id, tracks); known.set(album.id, _applyFilters(tracks, filters, blacklist)); };
-    for (const a of albums) if (_isTracksCached(a.id)) addKnown(a, await _getCachedTracks(a.id, a));
+    for (const a of albums) if (_isTracksCached(a.id)) addKnown(a, _trackCache.get(a.id).tracks); // ohne Auffrischen
 
     const withVariants = t => {
       const k = _keyOfTrack(t), ids = [];
@@ -661,6 +685,7 @@ const SpotifyAPI = (() => {
       const weights = albums.map(a => {
         if (failed.has(a.id)) return 0;
         if (known.has(a.id)) { const e = known.get(a.id).filter(isEligible); eligibleOf.set(a.id, e); return e.length; }
+        if (_blockedFor('albums')) { state.unavailable = true; return 0; } // Songliste gerade nicht ladbar
         return Math.max(1, a.total_tracks || 10);
       });
 
@@ -687,7 +712,7 @@ const SpotifyAPI = (() => {
       }
       fetches++;
       const tracks = await _getCachedTracks(album.id, album);
-      if (!tracks.length) { failed.add(album.id); continue; }
+      if (!tracks.length) { failed.add(album.id); if (_blockedFor('albums')) state.unavailable = true; continue; }
       addKnown(album, tracks);
       pending = { id: album.id, w: weights[i] };
     }
@@ -702,9 +727,13 @@ const SpotifyAPI = (() => {
     if (!albums.length) return null;
     // Alle gespielten Songs dieses Artists sperren — erst resetten wenn Diskografie erschöpft
     const played = new Set(artistTrackHistory[artistId] || []);
-    const opts = { filters, blacklist, history, onlyNew, played, useLock: played.size > 0 };
+    const state = { unavailable: false };
+    const opts = { filters, blacklist, history, onlyNew, played, useLock: played.size > 0, state };
     let t = await _sampleTrack(albums, opts);
     if (!t && onlyNew) t = await _sampleTrack(albums, { ...opts, onlyNew: false });
+    // Nichts gefunden, weil Spotify gerade Songlisten sperrt? Dann ist die Diskografie nicht
+    // erschöpft — Song-Sperre NICHT zurücksetzen (v1.11.0)
+    if (!t && state.unavailable) { _failures++; return null; } // zählt wie „Spotify antwortet nicht"
     if (!t && played.size) {
       console.log(`[Shuffle] Diskografie von Artist ${artistId} erschöpft — History reset`);
       const keep = new Set(inFlight);
@@ -851,6 +880,7 @@ const SpotifyAPI = (() => {
     failureCount: () => _failures,
     adoptRateLimit,
     // Wie lange noch gesperrt (Rate-Limit oder Kontingent irgendeiner Gruppe), in ms
+    canUseArtist, canUseAlbum, canUseGenre,
     rateLimitedFor: () => Math.max(0, _blockedUntil - Date.now(), ...[..._quota.values()].map(q => q.until - Date.now())),
     quotaBlocked: () => [..._quota.values()].some(q => q.until > Date.now()),
   };

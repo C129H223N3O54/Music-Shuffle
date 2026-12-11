@@ -263,6 +263,7 @@ function bindAllEvents() {
   document.getElementById('list-playlist-btn')?.addEventListener('click', () => { closeSheet(); openListPlaylistDialog(); });
   document.getElementById('lp-start')?.addEventListener('click', startListPlaylist);
   document.getElementById('lp-local')?.addEventListener('click', startListPlaylistLocal);
+  document.querySelectorAll('input[name="lp-target"]').forEach(r => r.addEventListener('change', () => { if (r.checked) setListPlaylistTarget(r.value === 'new'); }));
   document.getElementById('lp-cancel')?.addEventListener('click', closeListPlaylistDialog);
   document.getElementById('lp-min')?.addEventListener('click', minimizeListPlaylistDialog);
   document.getElementById('lp-chip')?.addEventListener('click', restoreListPlaylistDialog);

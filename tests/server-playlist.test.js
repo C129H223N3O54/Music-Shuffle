@@ -221,6 +221,23 @@ const repeats = uris => { let n = 0; uris.forEach((u, i) => { for (let k = 1; k 
     await req('DELETE', '/api/playlist-job');
   }
 
+  // J10 „Neue erstellen“ mit Nummer (v1.11.0): Liste ohne playlistId, playlistNo/Seq 2 → Playlist „… (2)“,
+  //     Job-Status und lists.json tragen Playlist + Nummer
+  {
+    const l = { ...list('lj10', 'A'), name: 'Liste N', playlistNo: 2, playlistSeq: 2 };
+    await req('POST', '/api/lists', { lists: [{ ...l, playlistNo: undefined, playlistSeq: undefined, playlistId: 'PLOLD' }] });
+    const c0 = fake.created.length;
+    await req('POST', '/api/playlist-job', jobBody(l, 10));
+    const j = await waitJob(x => x && !['running', 'waiting', 'saving'].includes(x.status), 30000);
+    const stored = JSON.parse(fs.readFileSync(F('lists.json'), 'utf8'));
+    const sl = (Array.isArray(stored) ? stored : stored.lists || []).find(x => x.id === 'lj10');
+    check('J10 Neue Playlist mit Nummer: „Music Shuffle – Liste N (2)“ angelegt, Status und lists.json mit Playlist + Nummer',
+      j?.status === 'done' && j.created && fake.created.slice(c0).join() === 'Music Shuffle – Liste N (2)' && j.playlistNo === 2
+        && sl?.playlistId === j.playlistId && sl.playlistId !== 'PLOLD' && sl.playlistNo === 2 && sl.playlistSeq === 2,
+      `Status ${j?.status}, angelegt „${fake.created.slice(c0).join(', ')}", Job-Nummer ${j?.playlistNo}, lists.json ${JSON.stringify(sl && { playlistId: sl.playlistId, playlistNo: sl.playlistNo, playlistSeq: sl.playlistSeq })}`);
+    await req('DELETE', '/api/playlist-job');
+  }
+
   // J4 Token-Rotation: Spotify lehnt das Access-Token ab (401) → Server erneuert, speichert das NEUE
   //    Refresh-Token (das alte ist danach ungültig), Job läuft weiter
   {

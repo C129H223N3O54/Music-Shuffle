@@ -299,15 +299,19 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     });
     const spotifyCalls = from => requests.slice(from).filter(r => r.url.startsWith('https://api.spotify.com') && r.method !== 'GET')
       .map(r => `${r.method} ${decodeURIComponent(new URL(r.url).pathname + new URL(r.url).search).replace('/v1', '')}`);
-    const runDialog = async () => {
+    const runDialog = async (pick) => {
       await page.click('#list-options-btn');
       await page.click('#list-playlist-btn');
+      const choice = await page.evaluate(() => ({ shown: !document.getElementById('lp-choice').classList.contains('hidden'),
+        checked: document.querySelector('input[name="lp-target"]:checked')?.value, target: document.getElementById('lp-target').textContent }));
+      if (pick) await page.click(`input[name="lp-target"][value="${pick}"]`);
+      const target = await page.textContent('#lp-target');
       const btn = await page.textContent('#lp-start');
       await page.click('#lp-start');
       await page.waitForSelector('#lp-open:not(.hidden), .lp-status.lp-error', { timeout: 15000 });
       const res = await page.evaluate(() => ({ status: document.getElementById('lp-status').textContent, href: document.getElementById('lp-open').href, id: getActiveList().playlistId }));
       await page.click('#lp-cancel');
-      return { btn, ...res };
+      return { btn, choice, target, ...res };
     };
 
     const r0 = requests.length;
@@ -318,7 +322,7 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     const create = requests.slice(r0).find(r => r.method === 'POST' && r.url.endsWith('/me/playlists'));
     const after = await page.evaluate(() => JSON.stringify({ lock: State.artistTrackHistory, q: State.queue.map(t => t.id), h: State.history.map(t => t.id) }));
     check('U24 Playlist für unterwegs: neu anlegen, alle Songs der Liste je 1×, verknüpft, App-Zustand unverändert',
-      first.btn === 'Erstellen' && c1.join(' | ') === 'POST /me/playlists | PUT /playlists/PL1/items' && JSON.parse(create.body).name === 'Music Shuffle – Unterwegs'
+      first.btn === 'Erstellen' && !first.choice.shown && c1.join(' | ') === 'POST /me/playlists | PUT /playlists/PL1/items' && JSON.parse(create.body).name === 'Music Shuffle – Unterwegs'
         && uris.length === 12 && new Set(uris).size === 12 && first.id === 'PL1' && first.href.endsWith('/playlist/PL1')
         && first.status.includes('mehr gibt die Liste') && after === prep,
       `Button „${first.btn}", ${c1.join(' | ')}, ${uris.length} Songs (${new Set(uris).size} eindeutig), playlistId ${first.id}, Status „${first.status}", State unverändert ${after === prep}`);
@@ -327,7 +331,7 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     const second = await runDialog();
     const c2 = spotifyCalls(r1);
     check('U25 Zweites Mal: dieselbe Playlist wird überschrieben (Details + Bibliothek), keine neue angelegt',
-      second.btn === 'Aktualisieren' && c2.join(' | ') === 'PUT /playlists/PL1/items | PUT /playlists/PL1 | PUT /me/library?uris=spotify:playlist:PL1' && second.id === 'PL1',
+      second.btn === 'Aktualisieren' && second.choice.shown && second.choice.checked === 'update' && c2.join(' | ') === 'PUT /playlists/PL1/items | PUT /playlists/PL1 | PUT /me/library?uris=spotify:playlist:PL1' && second.id === 'PL1',
       `Button „${second.btn}", ${c2.join(' | ')}`);
 
     PL_GONE = true;
@@ -342,6 +346,34 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     check('U26 Verknüpfte Playlist weg (404) → neue anlegen und verknüpfen; playlistId geht mit zum Sync-Server',
       c3.join(' | ') === 'PUT /playlists/PL1/items | POST /me/playlists | PUT /playlists/PL2/items' && third.id === 'PL2' && sent?.playlistId === 'PL2' && kept === 'PL2',
       `${c3.join(' | ')}, playlistId ${third.id}, an den Sync-Server gesendet: ${sent?.playlistId}, nach Validierung: ${kept}`);
+
+    // U34 Playlist verknüpft → Auswahl „Bestehende aktualisieren“ (Standard) / „Neue erstellen“; neu: eigene Playlist,
+    //     die bisherige wird nicht angefasst, die Liste zeigt danach auf die neue; beim nächsten Öffnen wieder „aktualisieren“
+    {
+      const r3 = requests.length;
+      const fresh = await runDialog('new');
+      const c4 = spotifyCalls(r3);
+      const name2 = JSON.parse(requests.slice(r3).find(r => r.method === 'POST' && r.url.endsWith('/me/playlists'))?.body || '{}').name;
+      const no2 = await page.evaluate(() => { const l = normalizeList(JSON.parse(JSON.stringify(getActiveList()))); return [l.playlistNo, l.playlistSeq]; });
+      const r4 = requests.length;
+      await runDialog('new');                                   // noch eine → (3)
+      const name3 = JSON.parse(requests.slice(r4).find(r => r.method === 'POST' && r.url.endsWith('/me/playlists'))?.body || '{}').name;
+      const r5 = requests.length;
+      await runDialog();                                        // aktualisieren → Name bleibt (3)
+      const upd = requests.slice(r5).find(r => r.method === 'PUT' && /\/playlists\/PL1$/.test(r.url));
+      const name3upd = upd ? JSON.parse(upd.body).name : '';
+      const reopened = await page.evaluate(async () => {
+        openListPlaylistDialog();
+        const v = { checked: document.querySelector('input[name="lp-target"]:checked')?.value, btn: document.getElementById('lp-start').textContent };
+        closeListPlaylistDialog();
+        return v;
+      });
+      check('U34 Auswahl „Neue erstellen“: neue Playlist „… (2)“, bisherige (PL2) unangetastet, Liste zeigt auf die neue; nochmal → „(3)“, Aktualisieren behält „(3)“; Standard bleibt „aktualisieren“',
+        fresh.choice.shown && fresh.choice.checked === 'update' && /überschrieben/.test(fresh.choice.target) && fresh.btn === 'Erstellen' && /„Music Shuffle – Unterwegs \(2\)" wird angelegt\. Die bisherige bleibt unverändert/.test(fresh.target)
+          && c4.join(' | ') === 'POST /me/playlists | PUT /playlists/PL1/items' && fresh.id === 'PL1' && name2 === 'Music Shuffle – Unterwegs (2)' && no2.join() === '2,2'
+          && name3 === 'Music Shuffle – Unterwegs (3)' && name3upd === 'Music Shuffle – Unterwegs (3)' && reopened.checked === 'update' && reopened.btn === 'Aktualisieren',
+        `Auswahl ${JSON.stringify(fresh.choice)}, danach Button „${fresh.btn}", Ziel „${fresh.target}", ${c4.join(' | ')}, playlistId ${fresh.id}, Namen „${name2}" (${no2}) → „${name3}" → aktualisiert „${name3upd}", wieder geöffnet ${JSON.stringify(reopened)}`);
+    }
 
     // U27 Im Hintergrund: Dialog weg, Chip zeigt Fortschritt, App bedienbar, Chip öffnet den Dialog wieder
     {
@@ -577,6 +609,29 @@ async function setupPage(context, { preloadAuth = true } = {}) {
         && /fertig/.test(done.chip) && done.pl === 'PLS1' && /erstellt \(250 Songs\)/.test(done.toast) && link.endsWith('/playlist/PLS1') && srv.deletes === delBefore + 1 && srv.job === null,
       `Job-Start: Liste ${srv.posted?.list?.id}, ${srv.posted?.size} Songs, Markt ${srv.posted?.market}; Status „${running}"; Chip beim Warten „${waitingTitle}", in 10 s „${when.soon}", in 24 h „${when.tomorrow}", in 3 Tagen „${when.later}"; fertig: Chip „${done.chip}", playlistId ${done.pl}, Toast „${done.toast}"; Abhaken ${srv.deletes - delBefore}× → ${JSON.stringify(srv.job)}`);
 
+    // U35 Server-Job mit „Neue erstellen“: Liste geht ohne playlistId an den Server (der legt neu an und verknüpft)
+    {
+      await page.click('#list-options-btn');
+      await page.click('#list-playlist-btn');
+      // warten, bis der Server-Zugang abgefragt ist — vorher ist „Erstellen“ gesperrt
+      await page.waitForFunction(() => { const b = document.getElementById('lp-start'); return b.textContent === 'Aktualisieren' && !b.disabled; }, null, { timeout: 5000 }).catch(() => {});
+      const before35 = await page.evaluate(() => ({ shown: !document.getElementById('lp-choice').classList.contains('hidden'),
+        checked: document.querySelector('input[name="lp-target"]:checked')?.value, btn: document.getElementById('lp-start').textContent }));
+      await page.click('input[name="lp-target"][value="new"]');
+      const btn35 = await page.textContent('#lp-start');
+      const postReq = page.waitForRequest(r => r.url().endsWith('/api/playlist-job') && r.method() === 'POST', { timeout: 8000 }).catch(() => null);
+      await page.click('#lp-start');
+      const pr = await postReq;
+      const posted = pr ? JSON.parse(pr.postData() || '{}') : null;
+      await page.waitForFunction(() => !document.getElementById('lp-min').classList.contains('hidden'), null, { timeout: 5000 }).catch(() => {});
+      await page.click('#lp-cancel').catch(() => {});
+      await page.waitForTimeout(300);
+      check('U35 Server: „Neue erstellen“ schickt die Liste ohne playlistId und mit Nummer 2, Standard war „aktualisieren“',
+        before35.shown && before35.checked === 'update' && before35.btn === 'Aktualisieren' && btn35 === 'Erstellen' && posted?.list?.id && !('playlistId' in posted.list)
+          && posted.list.playlistNo === 2 && posted.list.playlistSeq === 2,
+        `vorher ${JSON.stringify(before35)}, danach Button „${btn35}", gesendet: Liste ${posted?.list?.id}, playlistId ${posted?.list && 'playlistId' in posted.list ? posted.list.playlistId : '(keine)'}, Nummer ${posted?.list?.playlistNo}/${posted?.list?.playlistSeq}`);
+    }
+
     // U30 App neu geladen, während der Server noch arbeitet: Chip zeigt den Stand; Abbrechen bricht auf dem Server ab
     srv.job = { id: 'j2', status: 'running', listId: 'l1', listName: 'Metal', size: 250, n: 77, playlistId: 'PLS1' }; srv.steps = [];
     await page.reload();
@@ -612,6 +667,7 @@ async function setupPage(context, { preloadAuth = true } = {}) {
 
     // U33 Kontingent aufgebraucht (429 + QUOTA_EXCEEDED) beim Laden eines Künstlers: Meldung mit nächstem
     //     Versuch (30 min), weitere Künstler-Anfragen gehen nicht raus, Geräte (andere Gruppe) schon
+    await page.evaluate(async () => { await SpotifyAPI.getArtistAlbumsFull('A1'); await SpotifyAPI.getAlbumTracks('AL1', { id: 'AL1', name: 'Harlekin' }); }); // für U36
     QUOTA = true;
     await page.evaluate(() => {
       document.querySelectorAll('.toast').forEach(t => t.remove());
@@ -633,6 +689,27 @@ async function setupPage(context, { preloadAuth = true } = {}) {
       /Spotify-Kontingent aufgebraucht — neuer Versuch (heute|morgen) um \d\d:\d\d Uhr \(in (29|30) Min\.\)/.test(quotaToast) && artistReq.length === 1 && lateArtist === 0
         && typeof devices === 'number' && blocked.q && blocked.min === 30,
       `Toast „${quotaToast}", Künstler-Anfragen ${artistReq.length} (danach ${lateArtist}), Geräte ${devices}, gesperrt ${JSON.stringify(blocked)}`);
+
+    // U36 Kontingent aufgebraucht, Liste mit gecachtem (A1) und nicht gecachtem Künstler (Q1): Shuffle nimmt nur
+    //     A1 (aus dem Cache), spielt und füllt die Queue — sie läuft nicht leer (v1.11.0)
+    await page.evaluate(() => {
+      if (_rateLimitRetryTimer) { clearTimeout(_rateLimitRetryTimer); _rateLimitRetryTimer = null; }
+      document.querySelectorAll('.toast').forEach(t => t.remove());
+      State.queue = [];
+      State.lists.find(x => x.id === 'q1').artists.push({ id: 'A1', name: 'ROBSE', images: [], genres: [] });
+    });
+    const q36 = requests.length;
+    await page.evaluate(() => doShuffle());
+    await page.evaluate(() => fillQueue());                    // läuft sonst erst 20 s nach dem Shuffle
+    await page.waitForFunction(() => State.queue.length > 0, null, { timeout: 8000 }).catch(() => {});
+    const r36 = await page.evaluate(() => ({ queue: State.queue.length, qArtists: [...new Set(State.queue.map(t => t.artistId))].join(),
+      toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }));
+    const req36 = requests.slice(q36);
+    const plays36 = req36.filter(r => r.url.includes('/me/player/play')).length;
+    const q1Req = req36.filter(r => /\/artists\/Q1\//.test(r.url)).length;
+    check('U36 Kontingent: Shuffle nimmt nur Künstler aus dem Cache, spielt und füllt die Queue, fragt den gesperrten Künstler nicht an',
+      plays36 >= 1 && r36.queue > 0 && r36.qArtists === 'A1' && q1Req === 0 && !/Kontingent/.test(r36.toast),
+      `Abspielen ${plays36}×, Queue ${r36.queue} (${r36.qArtists}), Anfragen für Q1 ${q1Req}, Toasts „${r36.toast}"`);
     QUOTA = false;
     await context.close();
   }

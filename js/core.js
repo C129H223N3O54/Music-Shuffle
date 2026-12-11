@@ -5,7 +5,7 @@
 'use strict';
 
 // ── VERSION ───────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.11.0';
 
 // ── STATE ─────────────────────────────────────────────────────────────────────
 const State = {
@@ -132,8 +132,13 @@ function normalizeList(l) {
     filters,
     // Spotify-Playlist dieser Liste („Playlist für unterwegs", v1.8.0)
     ...(isSpotifyId(l.playlistId) ? { playlistId: l.playlistId } : {}),
+    // Nummer im Namen der verknüpften Playlist („… (2)") und höchste bisher vergebene (v1.11.0)
+    ...(_playlistNo(l.playlistNo) > 1 ? { playlistNo: _playlistNo(l.playlistNo) } : {}),
+    ...(_playlistNo(l.playlistSeq) > 1 ? { playlistSeq: _playlistNo(l.playlistSeq) } : {}),
   };
 }
+
+function _playlistNo(n) { return Number.isInteger(n) && n >= 1 && n <= 9999 ? n : 0; }
 
 function defaultFilters() { return { noLive: false, noInstrumental: false, noAcoustic: false, noOrchestral: false, noCommentary: false, artistRepeatLimit: 3, noRepeat: true, yearFrom: null, yearTo: null }; }
 

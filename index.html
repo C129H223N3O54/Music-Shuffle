@@ -635,6 +635,10 @@
     <div class="modal">
       <h3 data-i18n="lp_title">🎵 Playlist für unterwegs</h3>
       <p class="modal-text lp-text" id="lp-text"></p>
+      <div class="lp-choice hidden" id="lp-choice" role="radiogroup">
+        <label class="lp-choice-opt"><input type="radio" name="lp-target" value="update" checked /> <span data-i18n="lp_choice_update">Bestehende aktualisieren</span></label>
+        <label class="lp-choice-opt"><input type="radio" name="lp-target" value="new" /> <span data-i18n="lp_choice_new">Neue erstellen</span></label>
+      </div>
       <p class="modal-text lp-text" id="lp-target"></p>
       <p class="modal-sub lp-mode hidden" id="lp-mode"></p>
       <p class="lp-local-row hidden" id="lp-local-row"><button type="button" class="lp-link" id="lp-local">oder im Browser erstellen</button></p>

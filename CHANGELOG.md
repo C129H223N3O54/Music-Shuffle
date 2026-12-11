@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.11.0] — 2026-12-11 — Update or New Playlist
+
+### Fixed
+- **Shuffle played only one song while the Spotify quota for artists was used up** — album lists expired after 24 h and were dropped (the server only had 39 artists left); whenever shuffle picked another artist, no track came and the queue ran empty. Now:
+  - Cache entries now stay until they are successfully reloaded (client and server, `cache.json`/`tracks.json`) — if Spotify doesn't answer (quota, block, offline), the old album or song list keeps working. Only entries not renewed for a year (e.g. artists no longer in any list) are dropped.
+  - Album lists are refreshed after 7 days instead of 24 h (saves up to ~400 requests a day; new releases show up with up to a week's delay). Song lists still after 30 days.
+  - While a group is blocked, shuffle and queue only pick sources with cached data (`SpotifyAPI.canUseArtist/canUseAlbum/canUseGenre`), also in round robin. The playlist to go stays fair: the server waits out the block, the browser stops with the time — a blocked source counts as "Spotify not answering", not as exhausted.
+  - If a song list can't be loaded because of a block, the artist's discography no longer counts as exhausted — the song lock is not reset.
+
+### Added
+- **Playlist to go: update or create new** — if the list already has a linked playlist, the dialog asks: "Update existing" (default, as before) or "Create new". "Create new" creates a separate private playlist; the previous one stays unchanged in Spotify and the list links to the new one from then on (future updates go there). Additional playlists of a list are numbered: "Music Shuffle – Metal", "… (2)", "… (3)"; the number stays when updating (`playlistNo`/`playlistSeq` in the list, also in `lists.json` and the job status). Works in the browser and on the server (the job gets the list without `playlistId`). The choice survives "Connect server". Next time the dialog opens, "Update existing" is selected again.
+
+### Tests
+- `L24` rewritten: song list 10 days from cache, 31 days reloaded; album list 2 days from cache, 8 days reloaded; failed refresh keeps the old entry. `S1`/`S4` adjusted (entries kept up to a year). `L27` quota while shuffling: expired album list used (asked once), uncached artist not usable, song lock kept. `S1`/`S6` adjusted (album lists kept 30 days). `U36` quota with a cached and an uncached artist: shuffle plays and fills the queue from the cached one, no requests for the blocked one. `U35` made robust (waits for the enabled button, reads the request body).
+- `U24`/`U25` extended: choice hidden without a linked playlist, shown with "update" preselected otherwise. `U34` "Create new" in the browser: new playlist, previous one untouched, list links to the new one, default back to "update". `U34` also checks numbering "(2)" → "(3)" and that updating keeps "(3)". `U35` "Create new" with the server job: list sent without `playlistId`, with number 2. `J10` server creates "… (2)" and stores playlist + number in `lists.json`.
+
+---
+
 ## [1.10.0] — 2026-12-10 — Spotify Links & Quota
 
 ### Added

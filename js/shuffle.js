@@ -82,12 +82,28 @@ function _recentArtistIds(list, recent = [...State.queue].reverse().concat(State
 // vorhanden und lief auseinander (Round Robin vs. Smart Shuffle).
 // ctx (nur Playlist-Erzeugung): eigener Verlauf/Round-Robin-Stand statt State —
 // der Live-Zustand (Queue, Verlauf, Cooldown) bleibt dann unberührt.
+// Spotify sperrt gerade (Kontingent)? Dann nur Quellen, für die Daten im Cache sind — sonst
+// kommt für den gewählten Künstler kein Song und die Queue läuft leer (v1.11.0). Nur beim
+// Abspielen (ohne ctx): Die Playlist für unterwegs bleibt fair und wartet bzw. bricht mit Uhrzeit ab.
+function _sourceUsable(p) {
+  return p.type === 'artist' ? SpotifyAPI.canUseArtist(p.data.id)
+       : p.type === 'album'  ? SpotifyAPI.canUseAlbum(p.data.id)
+       : SpotifyAPI.canUseGenre();
+}
+
 function chooseSource(list, { forQueue = false, ctx = null } = {}) {
-  if (State.roundRobin && list.artists?.length) return ctx ? _nextRoundRobinCtx(list, ctx.rr) : _nextRoundRobinArtist(list);
+  if (State.roundRobin && list.artists?.length) {
+    if (ctx) return _nextRoundRobinCtx(list, ctx.rr);
+    let s = _nextRoundRobinArtist(list);
+    for (let i = 0; s && !_sourceUsable(s) && i < list.artists.length; i++) s = _nextRoundRobinArtist(list); // gesperrte überspringen
+    return s;
+  }
 
   let pool = _buildPool(list);
   if (forQueue) pool = pool.filter(p => p.type !== 'genre');
   if (!pool.length) return null;
+  const usable = ctx ? pool : pool.filter(_sourceUsable);
+  if (usable.length) pool = usable;
 
   const avoid = ctx ? _recentArtistIds(list, ctx.recentArtistIds) : _recentArtistIds(list);
   // Artist-Cooldown nach Round-Robin-Deaktivierung
@@ -104,8 +120,10 @@ function chooseSource(list, { forQueue = false, ctx = null } = {}) {
 
   const picked = _randomItem(pool);
   if (picked.type === 'artist' && State.smartShuffle) {
-    const candidates = list.artists.filter(a => !avoid.has(a.id));
-    return { type: 'artist', data: pickSmartArtist(candidates.length ? candidates : list.artists, ctx?.plays, ctx?.now) };
+    const ok = ctx ? list.artists : list.artists.filter(a => SpotifyAPI.canUseArtist(a.id));
+    const base = ok.length ? ok : list.artists;
+    const candidates = base.filter(a => !avoid.has(a.id));
+    return { type: 'artist', data: pickSmartArtist(candidates.length ? candidates : base, ctx?.plays, ctx?.now) };
   }
   return picked;
 }
