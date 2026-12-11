@@ -353,16 +353,26 @@ async function setupPage(context, { preloadAuth = true } = {}) {
       const r3 = requests.length;
       const fresh = await runDialog('new');
       const c4 = spotifyCalls(r3);
+      const name2 = JSON.parse(requests.slice(r3).find(r => r.method === 'POST' && r.url.endsWith('/me/playlists'))?.body || '{}').name;
+      const no2 = await page.evaluate(() => { const l = normalizeList(JSON.parse(JSON.stringify(getActiveList()))); return [l.playlistNo, l.playlistSeq]; });
+      const r4 = requests.length;
+      await runDialog('new');                                   // noch eine → (3)
+      const name3 = JSON.parse(requests.slice(r4).find(r => r.method === 'POST' && r.url.endsWith('/me/playlists'))?.body || '{}').name;
+      const r5 = requests.length;
+      await runDialog();                                        // aktualisieren → Name bleibt (3)
+      const upd = requests.slice(r5).find(r => r.method === 'PUT' && /\/playlists\/PL1$/.test(r.url));
+      const name3upd = upd ? JSON.parse(upd.body).name : '';
       const reopened = await page.evaluate(async () => {
         openListPlaylistDialog();
         const v = { checked: document.querySelector('input[name="lp-target"]:checked')?.value, btn: document.getElementById('lp-start').textContent };
         closeListPlaylistDialog();
         return v;
       });
-      check('U34 Auswahl „Neue erstellen“: neue Playlist angelegt, bisherige (PL2) unangetastet, Liste zeigt auf die neue; Standard bleibt „aktualisieren“',
-        fresh.choice.shown && fresh.choice.checked === 'update' && /überschrieben/.test(fresh.choice.target) && fresh.btn === 'Erstellen' && /bisherige bleibt unverändert/.test(fresh.target)
-          && c4.join(' | ') === 'POST /me/playlists | PUT /playlists/PL1/items' && fresh.id === 'PL1' && reopened.checked === 'update' && reopened.btn === 'Aktualisieren',
-        `Auswahl ${JSON.stringify(fresh.choice)}, danach Button „${fresh.btn}", Ziel „${fresh.target}", ${c4.join(' | ')}, playlistId ${fresh.id}, wieder geöffnet ${JSON.stringify(reopened)}`);
+      check('U34 Auswahl „Neue erstellen“: neue Playlist „… (2)“, bisherige (PL2) unangetastet, Liste zeigt auf die neue; nochmal → „(3)“, Aktualisieren behält „(3)“; Standard bleibt „aktualisieren“',
+        fresh.choice.shown && fresh.choice.checked === 'update' && /überschrieben/.test(fresh.choice.target) && fresh.btn === 'Erstellen' && /„Music Shuffle – Unterwegs \(2\)" wird angelegt\. Die bisherige bleibt unverändert/.test(fresh.target)
+          && c4.join(' | ') === 'POST /me/playlists | PUT /playlists/PL1/items' && fresh.id === 'PL1' && name2 === 'Music Shuffle – Unterwegs (2)' && no2.join() === '2,2'
+          && name3 === 'Music Shuffle – Unterwegs (3)' && name3upd === 'Music Shuffle – Unterwegs (3)' && reopened.checked === 'update' && reopened.btn === 'Aktualisieren',
+        `Auswahl ${JSON.stringify(fresh.choice)}, danach Button „${fresh.btn}", Ziel „${fresh.target}", ${c4.join(' | ')}, playlistId ${fresh.id}, Namen „${name2}" (${no2}) → „${name3}" → aktualisiert „${name3upd}", wieder geöffnet ${JSON.stringify(reopened)}`);
     }
 
     // U27 Im Hintergrund: Dialog weg, Chip zeigt Fortschritt, App bedienbar, Chip öffnet den Dialog wieder
@@ -614,9 +624,10 @@ async function setupPage(context, { preloadAuth = true } = {}) {
       const posted = srv.posted;
       await page.click('#lp-cancel').catch(() => {});
       await page.waitForTimeout(300);
-      check('U35 Server: „Neue erstellen“ schickt die Liste ohne playlistId, Standard war „aktualisieren“',
-        before35.shown && before35.checked === 'update' && before35.btn === 'Aktualisieren' && btn35 === 'Erstellen' && posted?.list?.id && !('playlistId' in posted.list),
-        `vorher ${JSON.stringify(before35)}, danach Button „${btn35}", gesendet: Liste ${posted?.list?.id}, playlistId ${posted?.list && 'playlistId' in posted.list ? posted.list.playlistId : '(keine)'}`);
+      check('U35 Server: „Neue erstellen“ schickt die Liste ohne playlistId und mit Nummer 2, Standard war „aktualisieren“',
+        before35.shown && before35.checked === 'update' && before35.btn === 'Aktualisieren' && btn35 === 'Erstellen' && posted?.list?.id && !('playlistId' in posted.list)
+          && posted.list.playlistNo === 2 && posted.list.playlistSeq === 2,
+        `vorher ${JSON.stringify(before35)}, danach Button „${btn35}", gesendet: Liste ${posted?.list?.id}, playlistId ${posted?.list && 'playlistId' in posted.list ? posted.list.playlistId : '(keine)'}, Nummer ${posted?.list?.playlistNo}/${posted?.list?.playlistSeq}`);
     }
 
     // U30 App neu geladen, während der Server noch arbeitet: Chip zeigt den Stand; Abbrechen bricht auf dem Server ab

@@ -148,14 +148,20 @@ function _restorePlaylistState(s) {
   };
 }
 
-function listPlaylistName(list) { return `Music Shuffle – ${list.name}`; }
+// Name der Playlist einer Liste. Weitere Playlists derselben Liste („Neue erstellen") werden
+// hochgezählt: „Music Shuffle – Metal", „… (2)", „… (3)". Die Nummer bleibt beim Aktualisieren.
+function listPlaylistName(list) { return `Music Shuffle – ${list.name}${list.playlistNo > 1 ? ` (${list.playlistNo})` : ''}`; }
+// Nächste freie Nummer für „Neue erstellen" (die erste Playlist zählt als 1)
+function nextListPlaylistNo(list) { return Math.max(list.playlistSeq || 1, list.playlistNo || 1) + 1; }
 
 // Schreibt die Titel in die Playlist der Liste (list.playlistId). Gibt es noch
 // keine oder ist sie weg (404/403), wird eine neue angelegt und verknüpft.
 // forceNew (v1.11.0): neue Playlist anlegen, obwohl eine verknüpft ist — die bisherige bleibt
 // unverändert in Spotify, die Liste zeigt danach auf die neue (künftige Aktualisierungen gehen dorthin).
 async function saveListPlaylist(list, uris, { forceNew = false } = {}) {
-  const name = listPlaylistName(list);
+  // Nummer erst nach dem Anlegen in die Liste schreiben — schlägt es fehl, bleibt alles beim Alten
+  const no = forceNew && list.playlistId ? nextListPlaylistNo(list) : null;
+  const name = listPlaylistName(no ? { ...list, playlistNo: no } : list);
   const date = new Date().toLocaleDateString(I18N.getLang() === 'de' ? 'de-DE' : 'en-GB');
   const description = I18N.t('lp_pl_desc', { n: uris.length, list: list.name, date }).slice(0, 300);
 
@@ -178,6 +184,7 @@ async function saveListPlaylist(list, uris, { forceNew = false } = {}) {
   // nutzt der nächste Versuch dieselbe Playlist statt eine weitere anzulegen.
   const pl = await SpotifyAPI.createPlaylist(name, description, []);
   list.playlistId = pl.id;
+  if (no) list.playlistNo = list.playlistSeq = no;
   LS.save();
   await SpotifyAPI.replacePlaylistItems(pl.id, uris);
   return { id: pl.id, name, created: true };
@@ -293,7 +300,7 @@ function openListPlaylistDialog(opts) {
 function _lpUpdates() { return !!State.lists.find(l => l.id === _lpListId)?.playlistId && !_lpNew; }
 function _lpRenderTarget() {
   const list = State.lists.find(l => l.id === _lpListId);
-  const name = list ? listPlaylistName(list) : '';
+  const name = !list ? '' : _lpNew && list.playlistId ? listPlaylistName({ ...list, playlistNo: nextListPlaylistNo(list) }) : listPlaylistName(list);
   _lpEl('lp-target').textContent = I18N.t(_lpUpdates() ? 'lp_target_update' : list?.playlistId ? 'lp_target_new_keep' : 'lp_target_new', { name });
   document.querySelectorAll('input[name="lp-target"]').forEach(r => { r.checked = r.value === (_lpNew ? 'new' : 'update'); });
   if (_lpMode !== 'connect') _lpEl('lp-start').textContent = I18N.t(_lpUpdates() ? 'lp_btn_update' : 'lp_btn_create');
@@ -342,7 +349,10 @@ async function _lpStartServerJob() {
   _lpShow('running', { text: I18N.t('lp_srv_starting') });
   if (_lpJob && !_lpJobActive(_lpJob)) await _lpApi('DELETE', '/api/playlist-job'); // altes Ergebnis abhaken
   const copy = JSON.parse(JSON.stringify(list));
-  if (_lpNew) delete copy.playlistId; // Server legt dann eine neue an und verknüpft sie mit der Liste
+  if (_lpNew && copy.playlistId) { // Server legt dann eine neue (hochgezählte) an und verknüpft sie mit der Liste
+    delete copy.playlistId;
+    copy.playlistNo = copy.playlistSeq = nextListPlaylistNo(list);
+  }
   const r = await _lpApi('POST', '/api/playlist-job', {
     list: copy,
     size: PLAYLIST_SIZE,
@@ -380,7 +390,7 @@ function _lpApplyJob(job, { live = false } = {}) {
   }
   _lpMode = 'server';
   _lpListId = job.listId;
-  const total = job.size, n = job.n || 0, name = `Music Shuffle – ${job.listName}`;
+  const total = job.size, n = job.n || 0, name = `Music Shuffle – ${job.listName}${job.playlistNo > 1 ? ` (${job.playlistNo})` : ''}`;
   _lpEl('lp-text').textContent = I18N.t('lp_intro', { n: total, list: job.listName });
   _lpEl('lp-target').textContent = I18N.t(job.playlistId ? 'lp_target_update' : 'lp_target_new', { name });
   _lpEl('lp-mode').textContent = I18N.t('lp_mode_server');
@@ -396,7 +406,12 @@ function _lpApplyJob(job, { live = false } = {}) {
     _lpShow('done', { n, total, text, url: job.url });
     // Playlist in der Liste vermerken (der Server trägt sie auch in lists.json ein)
     const l = State.lists.find(x => x.id === job.listId);
-    if (l && job.playlistId && l.playlistId !== job.playlistId) { l.playlistId = job.playlistId; LS.save(); }
+    if (l && job.playlistId && l.playlistId !== job.playlistId) {
+      l.playlistId = job.playlistId;
+      if (job.playlistNo > 1) l.playlistNo = job.playlistNo; else delete l.playlistNo;
+      if (job.playlistSeq > (l.playlistSeq || 1)) l.playlistSeq = job.playlistSeq;
+      LS.save();
+    }
     if (live) showToast(I18N.t(job.created ? 'msg_lp_created' : 'msg_lp_updated', { name, n }), 'success');
   } else if (job.status === 'error') {
     const invalid = job.error === 'GRANT_INVALID';

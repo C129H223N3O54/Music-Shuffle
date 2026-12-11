@@ -196,11 +196,15 @@ const grant = createGrantStore({ file: GRANT_FILE, tokenUrl: SPOTIFY_TOKEN_URL, 
 const jobs = createPlaylistJobs({
   file: JOB_FILE, webDir: WEB_DIR || path.join(__dirname, '..'), grant, albumCache, trackCache,
   apiBase: SPOTIFY_API_URL, minIntervalMs: JOB_MIN_INTERVAL,
-  // Neue Playlist gleich in lists.json vermerken — alle Geräte bekommen sie beim nächsten Sync
-  setListPlaylistId(listId, playlistId) {
+  // Neue Playlist gleich in lists.json vermerken (mit Nummer im Namen, v1.11.0) — alle Geräte bekommen sie beim nächsten Sync
+  setListPlaylistId(listId, playlistId, { playlistNo = null, playlistSeq = null } = {}) {
     const d = loadData();
     const l = Array.isArray(d.lists) ? d.lists.find(x => x && x.id === listId) : null;
-    if (l && l.playlistId !== playlistId) { l.playlistId = playlistId; saveData({ lists: d.lists }); }
+    if (!l || l.playlistId === playlistId) return;
+    l.playlistId = playlistId;
+    if (playlistNo > 1) l.playlistNo = playlistNo; else delete l.playlistNo;
+    if (playlistSeq > (l.playlistSeq || 1)) l.playlistSeq = playlistSeq;
+    saveData({ lists: d.lists });
   },
 });
 

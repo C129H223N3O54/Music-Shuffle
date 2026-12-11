@@ -34,6 +34,8 @@ const isPlainObject = v => v !== null && typeof v === 'object' && !Array.isArray
 function jobError(code, message) { return Object.assign(new Error(message || code), { code }); }
 
 // Eingaben der App prüfen — die Liste selbst prüft später normalizeList() in der Sandbox
+const posInt = n => (Number.isInteger(n) && n > 1 && n <= 9999 ? n : null);
+
 function validateInput(b) {
   if (!isPlainObject(b) || !isPlainObject(b.list) || typeof b.list.id !== 'string' || !b.list.id || b.list.id.length > 64 || typeof b.list.name !== 'string') {
     throw jobError('BAD_INPUT', 'Liste fehlt oder ist ungültig');
@@ -280,7 +282,7 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
         url: `https://open.spotify.com/playlist/${pl.id}`, fewer: tracks.length < j.size,
         waitUntil: null, finishedAt: Date.now(), updatedAt: Date.now(), input: null, checkpoint: null,
       });
-      try { setListPlaylistId?.(j.listId, pl.id); } catch (err) { log.warn('[Job] playlistId nicht in lists.json:', err.message); }
+      try { setListPlaylistId?.(j.listId, pl.id, { playlistNo: j.playlistNo, playlistSeq: j.playlistSeq }); } catch (err) { log.warn('[Job] playlistId nicht in lists.json:', err.message); }
       log.log(`[Job] Playlist „${j.listName}" fertig: ${tracks.length} Songs → ${pl.id} (${j.requests || 0} Anfragen an Spotify)`);
     } catch (err) {
       if (abort.signal.aborted || j.status === 'cancelled' || err.code === 'ABORTED') {
@@ -309,6 +311,7 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
       listId: String(input.list.id), listName: String(input.list.name).slice(0, 100), size: input.size,
       n: 0, startedAt: Date.now(), updatedAt: Date.now(), waitUntil: null,
       playlistId: isId(input.list.playlistId) ? input.list.playlistId : null, url: null, created: null, fewer: false,
+      playlistNo: posInt(input.list.playlistNo), playlistSeq: posInt(input.list.playlistSeq), // „… (2)" (v1.11.0)
       error: null, errorMessage: null, finishedAt: null, input, checkpoint: null,
     };
     persistNow();
