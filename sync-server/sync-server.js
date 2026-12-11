@@ -84,8 +84,9 @@ const JOB_MIN_INTERVAL  = Number(process.env.JOB_MIN_INTERVAL_MS) >= 0 && proces
 const AUTH_TTL = Number(process.env.AUTH_TTL_MS) > 0 ? Number(process.env.AUTH_TTL_MS) : 10 * 60000;
 const AUTH_ENABLED    = ALLOWED_USERS.length > 0;
 
-const CACHE_TTL     = 24 * 60 * 60 * 1000;   // Album-Listen pro Artist — wie im Client (danach fragt die App neu)
-const TRACK_CACHE_TTL = 30 * CACHE_TTL;      // Songlisten pro Album ändern sich praktisch nie — wie im Client
+// Album- und Songlisten bleiben, bis die App sie erfolgreich neu geladen hat (v1.11.0; sie fragt nach
+// 7 bzw. 30 Tagen neu). Nur nie mehr Erneuertes fällt nach einem Jahr raus — wie im Client (CACHE_KEEP).
+const CACHE_KEEP    = 365 * 24 * 60 * 60 * 1000;
 const GZIP_MIN      = 16 * 1024;             // größere JSON-Antworten (v.a. /api/tracks) komprimiert senden
 const MAX_BODY      = 20 * 1024 * 1024;      // 20 MB
 const CACHE_FLUSH_MS = 2000;                 // Cache-Schreibvorgänge bündeln
@@ -188,10 +189,10 @@ function createCacheStore(file, field, slim, ttl) {
   };
 }
 
-// Album-Listen bleiben 30 Tage als Reserve (v1.11.0): Die App fragt nach 24 h neu, nutzt aber die
-// alte Liste, wenn Spotify nicht antwortet (Kontingent) — sonst fehlen Künstler und die Queue läuft leer
-const albumCache = createCacheStore(CACHE_FILE,  'albums', slimAlbum, TRACK_CACHE_TTL);
-const trackCache = createCacheStore(TRACKS_FILE, 'tracks', slimTrack, TRACK_CACHE_TTL);
+// Antwortet Spotify beim Auffrischen nicht (Kontingent), nutzt die App den alten Stand — sonst fehlen
+// Künstler und die Queue läuft leer
+const albumCache = createCacheStore(CACHE_FILE,  'albums', slimAlbum, CACHE_KEEP);
+const trackCache = createCacheStore(TRACKS_FILE, 'tracks', slimTrack, CACHE_KEEP);
 
 // ── PLAYLIST FÜR UNTERWEGS AUF DEM SERVER (v1.9.0) ───────
 const grant = createGrantStore({ file: GRANT_FILE, tokenUrl: SPOTIFY_TOKEN_URL, meUrl: SPOTIFY_ME_URL, allowedUsers: ALLOWED_USERS });

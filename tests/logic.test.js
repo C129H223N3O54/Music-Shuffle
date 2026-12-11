@@ -281,30 +281,40 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
       `1. Aufruf: ${n1} Anfragen, ${ms} ms → ${e1.status}; während Sperre: ${n2 - n1} Anfragen; nach Sperre: ${n3 - n2}; Fehler gezählt ${api.failureCount()}; Retry-After 1 h → ${h.calls.length} Anfrage, frei in ${Math.round((e4.retryAt - Date.now()) / 60000)} min`);
   }
 
-  // L24 — Cache-Lebensdauer: Songlisten pro Album 30 Tage (ändern sich praktisch nie),
-  //        Album-Listen pro Artist: nach 24 h neu fragen (neue Releases), ältere bleiben als Reserve (v1.11.0)
+  // L24 — Cache (v1.11.0): Songlisten nach 30 Tagen, Album-Listen nach 7 Tagen neu fragen; ältere Einträge
+  //        bleiben, bis sie erfolgreich neu geladen sind (antwortet Spotify nicht, gilt der alte Stand)
   {
     const DAY = 24 * 3600e3, now = Date.now();
     const tr = id => ({ id, name: id, uri: 'spotify:track:' + id, duration_ms: 1, artists: [{ id: 'A1', name: 'A' }] });
     const { api, calls } = makeApi([
-      [/\/api\/tracks$/, () => resp(200, { cache: { W10: { ts: now - 10 * DAY, tracks: [tr('t10')] }, W31: { ts: now - 31 * DAY, tracks: [tr('t31')] } } })],
-      [/\/api\/cache$/, () => resp(200, { cache: { ART1: { ts: now - 2 * DAY, albums: [{ id: 'X', name: 'X', total_tracks: 1 }] } } })],
+      [/\/api\/tracks$/, () => resp(200, { cache: { W10: { ts: now - 10 * DAY, tracks: [tr('t10')] }, W31: { ts: now - 31 * DAY, tracks: [tr('t31')] },
+        W40: { ts: now - 40 * DAY, tracks: [tr('t40')] } } })],
+      [/\/api\/cache$/, () => resp(200, { cache: { ART2: { ts: now - 2 * DAY, albums: [{ id: 'X', name: 'X', total_tracks: 1 }] },
+        ART8: { ts: now - 8 * DAY, albums: [{ id: 'Z', name: 'Z', total_tracks: 1 }] }, ART9: { ts: now - 9 * DAY, albums: [{ id: 'V', name: 'V', total_tracks: 1 }] } } })],
+      [/\/albums\/W40\/tracks/, () => resp(500, { error: { status: 500 } })],
       [/\/albums\/\w+\/tracks/, () => resp(200, { items: [tr('neu')] })],
-      [/\/artists\/ART1\/albums/, () => resp(200, { items: [{ id: 'Y', name: 'Y', album_type: 'album', total_tracks: 1, images: [] }] })],
+      [/\/artists\/ART8\/albums/, () => resp(200, { items: [{ id: 'Y', name: 'Y', album_type: 'album', total_tracks: 1, images: [] }] })],
+      [/\/artists\/ART9\/albums/, () => resp(500, { error: { status: 500 } })],
     ]);
     api.setServerCacheUrl('https://sync.test');
     await api.loadServerTrackCache();
     const albumsLoaded = await api.loadServerCache();
-    const n0 = calls.filter(c => c.url.includes('api.spotify.com')).length;
+    const sp = () => calls.filter(c => c.url.includes('api.spotify.com')).length;
+    const n0 = sp();
     const t10 = await api.getAlbumTracks('W10');
-    const n1 = calls.filter(c => c.url.includes('api.spotify.com')).length;
-    await api.getAlbumTracks('W31');
-    const n2 = calls.filter(c => c.url.includes('api.spotify.com')).length;
-    const albums = await api.getArtistAlbumsFull('ART1');
-    const n3 = calls.filter(c => c.url.includes('api.spotify.com')).length;
-    check('L24 Cache: 10 Tage alte Songliste aus dem Cache, 31 Tage alte neu geladen; Album-Liste von vorgestern als Reserve übernommen, beim Benutzen neu gefragt',
-      t10[0]?.id === 't10' && n1 === n0 && n2 === n1 + 1 && albumsLoaded === true && n3 === n2 + 1 && albums.map(a => a.id).join() === 'Y',
-      `10 Tage: ${n1 - n0} Anfragen (${t10[0]?.id}), 31 Tage: ${n2 - n1} Anfrage, Album-Liste 2 Tage alt übernommen: ${albumsLoaded}, beim Benutzen ${n3 - n2} Anfrage → ${albums.map(a => a.id)}`);
+    const n1 = sp();
+    const t31 = await api.getAlbumTracks('W31');
+    const n2 = sp();
+    const t40 = await api.getAlbumTracks('W40');               // Auffrischen scheitert → alter Stand
+    const a2 = await api.getArtistAlbumsFull('ART2');          // 2 Tage: frisch
+    const n3 = sp();
+    const a8 = await api.getArtistAlbumsFull('ART8');          // 8 Tage: neu gefragt
+    const a9 = await api.getArtistAlbumsFull('ART9');          // 9 Tage, Auffrischen scheitert → alter Stand
+    const t40again = await api.getAlbumTracks('W40');
+    check('L24 Cache: Songliste 10 Tage aus dem Cache, 31 Tage neu geladen; Album-Liste 2 Tage aus dem Cache, 8 Tage neu geladen; scheitert das Auffrischen, bleibt der alte Stand',
+      albumsLoaded === true && t10[0]?.id === 't10' && n1 === n0 && t31[0]?.id === 'neu' && n2 === n1 + 1 && t40[0]?.id === 't40' && t40again[0]?.id === 't40'
+        && a2.map(a => a.id).join() === 'X' && a8.map(a => a.id).join() === 'Y' && a9.map(a => a.id).join() === 'V',
+      `Songlisten: 10 Tage ${t10[0]?.id} (${n1 - n0} Anfr.), 31 Tage ${t31[0]?.id} (${n2 - n1} Anfr.), 40 Tage + Fehler ${t40[0]?.id}/${t40again[0]?.id}; Album-Listen: 2 Tage ${a2.map(a => a.id)}, 8 Tage ${a8.map(a => a.id)}, 9 Tage + Fehler ${a9.map(a => a.id)}`);
   }
 
   // L25 — Sperrende vom Server übernehmen (v1.9.1): bis dahin keine einzige Anfrage, Vergangenes
@@ -362,7 +372,7 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
     const realNow = Date.now;
     let second, third, c2, c3, usableA1, usableA9, lock;
     try {
-      Date.now = () => realNow() + 25 * 3600e3;                                        // Albumliste abgelaufen
+      Date.now = () => realNow() + 8 * 24 * 3600e3;                                    // Albumliste älter als 7 Tage
       artistsQuota = true;
       second = await api.getRandomTrack('A1', {}, new Set(), new Set(), false, {});    // fragt → 429 → alte Liste
       c2 = artistCalls;

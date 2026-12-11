@@ -18,13 +18,16 @@ const SpotifyAPI = (() => {
   const AUTH_URL    = 'https://accounts.spotify.com/authorize';
   const TOKEN_URL   = 'https://accounts.spotify.com/api/token';
   const STORAGE_KEY = 'spotify_auth';
-  const CACHE_TTL   = 24 * 60 * 60 * 1000;      // Album-Listen pro Artist (neue Releases)
-  // Songlisten pro Album ändern sich praktisch nie. Mit 24 h war der Cache meist leer —
-  // die Playlist für unterwegs musste fast jedes Album neu laden (→ 429).
-  const TRACK_CACHE_TTL = 30 * CACHE_TTL;
-  // Abgelaufene Album-Listen bleiben als Reserve (v1.11.0): nach 24 h wird neu gefragt, aber
-  // antwortet Spotify nicht (Kontingent, Sperre, offline), gilt die alte Liste weiter.
-  const ALBUM_KEEP = TRACK_CACHE_TTL;
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  // Wann neu gefragt wird (v1.11.0): Album-Listen pro Artist nach 7 Tagen (neue Releases; vorher
+  // 24 h — kostete bis zu ~400 Anfragen am Tag), Songlisten pro Album nach 30 Tagen (ändern sich
+  // praktisch nie).
+  const CACHE_TTL       = 7 * DAY_MS;
+  const TRACK_CACHE_TTL = 30 * DAY_MS;
+  // Einträge bleiben, bis sie erfolgreich neu geladen sind — antwortet Spotify nicht (Kontingent,
+  // Sperre, offline), gilt der alte Stand weiter. Nur nie mehr Erneuertes (z. B. Künstler, die in
+  // keiner Liste mehr stehen) fällt nach einem Jahr raus, damit der Cache nicht endlos wächst.
+  const CACHE_KEEP = 365 * DAY_MS;
   const MIN_INTERVAL = 1000;
   const MAX_INTERVAL = 4000;   // nach 429 wird der Abstand bis hierhin gestreckt
   const RELAX_AFTER  = 120000; // ohne neues 429 danach schrittweise zurück auf MIN_INTERVAL
@@ -386,8 +389,8 @@ const SpotifyAPI = (() => {
     if (!data?.cache) return false;
     let count = 0;
     for (const [artistId, entry] of Object.entries(data.cache)) {
-      // Auch abgelaufene (bis 30 Tage) — als Reserve, falls Spotify beim Auffrischen nicht antwortet
-      if (RE_SPOTIFY_ID.test(artistId) && entry?.ts && Date.now() - entry.ts < ALBUM_KEEP && Array.isArray(entry.albums) && entry.albums.length) {
+      // Auch abgelaufene — als Reserve, falls Spotify beim Auffrischen nicht antwortet
+      if (RE_SPOTIFY_ID.test(artistId) && entry?.ts && Date.now() - entry.ts < CACHE_KEEP && Array.isArray(entry.albums) && entry.albums.length) {
         _albumCache.set(artistId, { albums: entry.albums.map(_slimAlbum), ts: entry.ts });
         count++;
       }
@@ -423,17 +426,16 @@ const SpotifyAPI = (() => {
   }
 
   // ── TRACK CACHE ───────────────────────────────────────
-  function _isTracksCached(albumId) {
-    const c = _trackCache.get(albumId);
-    return !!(c && Date.now() - c.ts < TRACK_CACHE_TTL);
-  }
+  // Songliste da (auch eine ältere)? Für die Auswahl reicht das — aufgefrischt wird beim Laden
+  function _isTracksCached(albumId) { return _trackCache.has(albumId); }
 
   async function _getCachedTracks(albumId, albumData) {
     const cached = _trackCache.get(albumId);
     if (cached && Date.now() - cached.ts < TRACK_CACHE_TTL) return cached.tracks;
+    if (cached && _blockedFor('albums')) return cached.tracks; // gesperrt: alten Stand nehmen, nicht fragen
     if (!RE_SPOTIFY_ID.test(String(albumId))) return [];
     const data = await _fetch(`/albums/${_sid(albumId)}/tracks?limit=50&market=${_userMarket}`).catch(()=>null);
-    if (!data?.items?.length) return [];
+    if (!data?.items?.length) return cached ? cached.tracks : []; // bleibt, bis es erfolgreich neu geladen ist
     const tracks = _enrichTracks(data.items, albumData);
     const entry = { tracks, ts: Date.now() };
     _trackCache.set(albumId, entry);
@@ -450,7 +452,7 @@ const SpotifyAPI = (() => {
     if (!data?.cache) return false;
     let count = 0;
     for (const [albumId, entry] of Object.entries(data.cache)) {
-      if (RE_SPOTIFY_ID.test(albumId) && entry?.ts && Date.now() - entry.ts < TRACK_CACHE_TTL && Array.isArray(entry.tracks)) {
+      if (RE_SPOTIFY_ID.test(albumId) && entry?.ts && Date.now() - entry.ts < CACHE_KEEP && Array.isArray(entry.tracks)) {
         _trackCache.set(albumId, { tracks: entry.tracks.map(_slimTrack), ts: entry.ts });
         count++;
       }
@@ -661,7 +663,7 @@ const SpotifyAPI = (() => {
   async function _sampleTrack(albums, { filters, blacklist, history, onlyNew, played, useLock, state = {} }) {
     const raw = new Map(), known = new Map(), failed = new Set();
     const addKnown = (album, tracks) => { raw.set(album.id, tracks); known.set(album.id, _applyFilters(tracks, filters, blacklist)); };
-    for (const a of albums) if (_isTracksCached(a.id)) addKnown(a, await _getCachedTracks(a.id, a));
+    for (const a of albums) if (_isTracksCached(a.id)) addKnown(a, _trackCache.get(a.id).tracks); // ohne Auffrischen
 
     const withVariants = t => {
       const k = _keyOfTrack(t), ids = [];

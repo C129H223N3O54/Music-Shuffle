@@ -11,17 +11,18 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-sync-'));
 const F = n => path.join(DIR, n);
 const DAY = 24 * 3600e3;
 
-// Vorhandener (alter, aufgeblähter) Track-Cache: frisch, 10 Tage (gilt — Songlisten 30 Tage), abgelaufen (31 Tage)
+// Vorhandener (alter, aufgeblähter) Track-Cache: frisch, 10 Tage, 40 Tage (bleibt, bis die App neu lädt — v1.11.0), über ein Jahr (raus)
 fs.writeFileSync(F('tracks.json'), JSON.stringify({ cache: {
   FRESH: { ts: Date.now(), tracks: [{ id: 't1', name: 'Song', uri: 'u', available_markets: Array(180).fill('DE'), external_urls: { spotify: 'x' }, artists: [{ id: 'a', name: 'A', href: 'h' }], album: { name: 'Alb', release_date: '2020', album_type: 'album', images: [] } }] },
   WEEKS: { ts: Date.now() - 10 * DAY, tracks: [{ id: 't3', name: 'Zehn Tage' }] },
-  OLD:   { ts: Date.now() - 31 * DAY, tracks: [{ id: 't2', name: 'Alt' }] },
+  MONTH: { ts: Date.now() - 40 * DAY, tracks: [{ id: 't4', name: 'Vierzig Tage' }] },
+  OLD:   { ts: Date.now() - 400 * DAY, tracks: [{ id: 't2', name: 'Alt' }] },
 } }, null, 2));
-// Album-Listen pro Artist: nach 24 h fragt die App neu, der Server hält sie 30 Tage als Reserve (v1.11.0)
+// Album-Listen pro Artist: die App fragt nach 7 Tagen neu, der Server behält sie, bis sie ersetzt sind (max. 1 Jahr)
 fs.writeFileSync(F('cache.json'), JSON.stringify({ cache: {
   ARTNEW:   { ts: Date.now(), albums: [{ id: 'X1', name: 'Neu', total_tracks: 1 }] },
   ARTSTALE: { ts: Date.now() - 2 * DAY, albums: [{ id: 'X3', name: 'Zwei Tage', total_tracks: 1 }] },
-  ARTOLD:   { ts: Date.now() - 31 * DAY, albums: [{ id: 'X2', name: 'Alt', total_tracks: 1 }] },
+  ARTOLD:   { ts: Date.now() - 400 * DAY, albums: [{ id: 'X2', name: 'Alt', total_tracks: 1 }] },
 } }));
 
 function start(extraEnv = {}, port = PORT, dir = DIR) {
@@ -49,8 +50,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const disk = fs.readFileSync(F('tracks.json'), 'utf8');
     const d = JSON.parse(disk);
     const a = JSON.parse(fs.readFileSync(F('cache.json'), 'utf8'));
-    check('S1 Start: abgelaufene Einträge entfernt (Songlisten und Album-Listen nach 30 Tagen), Tracks verschlankt, kompakt',
-      d.cache.FRESH && d.cache.WEEKS && !d.cache.OLD && a.cache.ARTNEW && a.cache.ARTSTALE && !a.cache.ARTOLD && !('available_markets' in d.cache.FRESH.tracks[0]) && !disk.includes('\n  '),
+    check('S1 Start: Einträge bleiben, bis sie ersetzt sind (40 Tage alt: da), nur über ein Jahr alte raus; Tracks verschlankt, kompakt',
+      d.cache.FRESH && d.cache.WEEKS && d.cache.MONTH && !d.cache.OLD && a.cache.ARTNEW && a.cache.ARTSTALE && !a.cache.ARTOLD && !('available_markets' in d.cache.FRESH.tracks[0]) && !disk.includes('\n  '),
       `Songlisten: ${Object.keys(d.cache).join(',')}, Album-Listen: ${Object.keys(a.cache).join(',')}, Größe ${disk.length} B`);
   }
 
@@ -73,13 +74,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       `Artists im Cache: ${Object.keys(g.json.cache).join(',')}`);
   }
 
-  // S4 Abgelaufene POSTs landen nicht dauerhaft
+  // S4 Über ein Jahr alte POSTs landen nicht dauerhaft (alles Jüngere bleibt, bis es ersetzt wird — v1.11.0)
   {
-    await req('POST', '/api/tracks', { albumId: 'STALE', tracks: [{ id: 'x', name: 'x' }], ts: Date.now() - 31 * DAY });
+    await req('POST', '/api/tracks', { albumId: 'STALE', tracks: [{ id: 'x', name: 'x' }], ts: Date.now() - 400 * DAY });
     await req('POST', '/api/tracks', { albumId: 'NEW', tracks: [{ id: 'y', name: 'y' }], ts: Date.now() });
     await sleep(2500); // gebündeltes Schreiben abwarten
     const d = JSON.parse(fs.readFileSync(F('tracks.json'), 'utf8'));
-    check('S4 Track-Cache: Abgelaufenes wird beim Schreiben entfernt', d.cache.NEW && !d.cache.STALE, Object.keys(d.cache).join(','));
+    check('S4 Track-Cache: über ein Jahr Altes wird beim Schreiben entfernt', d.cache.NEW && !d.cache.STALE, Object.keys(d.cache).join(','));
   }
 
   // S13 Große Antworten (Track-Cache, 30 Tage) kommen gzip-komprimiert, wenn der Client es kann

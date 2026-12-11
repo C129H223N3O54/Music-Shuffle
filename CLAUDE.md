@@ -11,7 +11,8 @@ Self-hosted Spotify-PWA (Vanilla JS, kein Build-Schritt) von JEM. Antworten auf 
 - `/api/health` meldet `APP_VERSION` aus `js/core.js`; die App zeigt bei neuerer Server-Version „vX laden ↻“.
 - Alle sichtbaren Texte über `I18N.t('key', { vars })` bzw. `data-i18n` / `data-i18n-title`; jeder Schlüssel DE **und** EN in `i18n.js`.
 - Spotify-Metadaten und Cover nur mit Link zurück zu Spotify anzeigen: `spotifyLink(type, id)` bzw. `setSpotifyHref()` in `js/ui.js` (Developer Policy II.4, gilt ab 7.1.2027).
-- Spotify-429 mit `error.reason = "QUOTA_EXCEEDED"` = Kontingent (pro Developer-Account und Endpunktgruppe, bis ~24 h): sperrt nur die Gruppe (`_quota` in `spotify-api.js`), nicht die ganze App. Während einer Sperre wählt Shuffle nur Quellen mit Cache (`canUseArtist/canUseAlbum/canUseGenre`); abgelaufene Albumlisten bleiben 30 Tage als Reserve.
+- Spotify-429 mit `error.reason = "QUOTA_EXCEEDED"` = Kontingent (pro Developer-Account und Endpunktgruppe, bis ~24 h): sperrt nur die Gruppe (`_quota` in `spotify-api.js`), nicht die ganze App. Während einer Sperre wählt Shuffle nur Quellen mit Cache (`canUseArtist/canUseAlbum/canUseGenre`).
+- Cache (`spotify-api.js` + `cache.json`/`tracks.json`): Albumlisten nach 7 Tagen, Songlisten nach 30 Tagen neu fragen; Einträge bleiben, bis sie erfolgreich neu geladen sind (nur über ein Jahr alte fliegen raus, `CACHE_KEEP`).
 
 ## Tests (vor jedem Release, alle müssen grün sein)
 ```
