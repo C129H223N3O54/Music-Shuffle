@@ -299,15 +299,19 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     });
     const spotifyCalls = from => requests.slice(from).filter(r => r.url.startsWith('https://api.spotify.com') && r.method !== 'GET')
       .map(r => `${r.method} ${decodeURIComponent(new URL(r.url).pathname + new URL(r.url).search).replace('/v1', '')}`);
-    const runDialog = async () => {
+    const runDialog = async (pick) => {
       await page.click('#list-options-btn');
       await page.click('#list-playlist-btn');
+      const choice = await page.evaluate(() => ({ shown: !document.getElementById('lp-choice').classList.contains('hidden'),
+        checked: document.querySelector('input[name="lp-target"]:checked')?.value, target: document.getElementById('lp-target').textContent }));
+      if (pick) await page.click(`input[name="lp-target"][value="${pick}"]`);
+      const target = await page.textContent('#lp-target');
       const btn = await page.textContent('#lp-start');
       await page.click('#lp-start');
       await page.waitForSelector('#lp-open:not(.hidden), .lp-status.lp-error', { timeout: 15000 });
       const res = await page.evaluate(() => ({ status: document.getElementById('lp-status').textContent, href: document.getElementById('lp-open').href, id: getActiveList().playlistId }));
       await page.click('#lp-cancel');
-      return { btn, ...res };
+      return { btn, choice, target, ...res };
     };
 
     const r0 = requests.length;
@@ -318,7 +322,7 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     const create = requests.slice(r0).find(r => r.method === 'POST' && r.url.endsWith('/me/playlists'));
     const after = await page.evaluate(() => JSON.stringify({ lock: State.artistTrackHistory, q: State.queue.map(t => t.id), h: State.history.map(t => t.id) }));
     check('U24 Playlist für unterwegs: neu anlegen, alle Songs der Liste je 1×, verknüpft, App-Zustand unverändert',
-      first.btn === 'Erstellen' && c1.join(' | ') === 'POST /me/playlists | PUT /playlists/PL1/items' && JSON.parse(create.body).name === 'Music Shuffle – Unterwegs'
+      first.btn === 'Erstellen' && !first.choice.shown && c1.join(' | ') === 'POST /me/playlists | PUT /playlists/PL1/items' && JSON.parse(create.body).name === 'Music Shuffle – Unterwegs'
         && uris.length === 12 && new Set(uris).size === 12 && first.id === 'PL1' && first.href.endsWith('/playlist/PL1')
         && first.status.includes('mehr gibt die Liste') && after === prep,
       `Button „${first.btn}", ${c1.join(' | ')}, ${uris.length} Songs (${new Set(uris).size} eindeutig), playlistId ${first.id}, Status „${first.status}", State unverändert ${after === prep}`);
@@ -327,7 +331,7 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     const second = await runDialog();
     const c2 = spotifyCalls(r1);
     check('U25 Zweites Mal: dieselbe Playlist wird überschrieben (Details + Bibliothek), keine neue angelegt',
-      second.btn === 'Aktualisieren' && c2.join(' | ') === 'PUT /playlists/PL1/items | PUT /playlists/PL1 | PUT /me/library?uris=spotify:playlist:PL1' && second.id === 'PL1',
+      second.btn === 'Aktualisieren' && second.choice.shown && second.choice.checked === 'update' && c2.join(' | ') === 'PUT /playlists/PL1/items | PUT /playlists/PL1 | PUT /me/library?uris=spotify:playlist:PL1' && second.id === 'PL1',
       `Button „${second.btn}", ${c2.join(' | ')}`);
 
     PL_GONE = true;
@@ -342,6 +346,24 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     check('U26 Verknüpfte Playlist weg (404) → neue anlegen und verknüpfen; playlistId geht mit zum Sync-Server',
       c3.join(' | ') === 'PUT /playlists/PL1/items | POST /me/playlists | PUT /playlists/PL2/items' && third.id === 'PL2' && sent?.playlistId === 'PL2' && kept === 'PL2',
       `${c3.join(' | ')}, playlistId ${third.id}, an den Sync-Server gesendet: ${sent?.playlistId}, nach Validierung: ${kept}`);
+
+    // U34 Playlist verknüpft → Auswahl „Bestehende aktualisieren“ (Standard) / „Neue erstellen“; neu: eigene Playlist,
+    //     die bisherige wird nicht angefasst, die Liste zeigt danach auf die neue; beim nächsten Öffnen wieder „aktualisieren“
+    {
+      const r3 = requests.length;
+      const fresh = await runDialog('new');
+      const c4 = spotifyCalls(r3);
+      const reopened = await page.evaluate(async () => {
+        openListPlaylistDialog();
+        const v = { checked: document.querySelector('input[name="lp-target"]:checked')?.value, btn: document.getElementById('lp-start').textContent };
+        closeListPlaylistDialog();
+        return v;
+      });
+      check('U34 Auswahl „Neue erstellen“: neue Playlist angelegt, bisherige (PL2) unangetastet, Liste zeigt auf die neue; Standard bleibt „aktualisieren“',
+        fresh.choice.shown && fresh.choice.checked === 'update' && /überschrieben/.test(fresh.choice.target) && fresh.btn === 'Erstellen' && /bisherige bleibt unverändert/.test(fresh.target)
+          && c4.join(' | ') === 'POST /me/playlists | PUT /playlists/PL1/items' && fresh.id === 'PL1' && reopened.checked === 'update' && reopened.btn === 'Aktualisieren',
+        `Auswahl ${JSON.stringify(fresh.choice)}, danach Button „${fresh.btn}", Ziel „${fresh.target}", ${c4.join(' | ')}, playlistId ${fresh.id}, wieder geöffnet ${JSON.stringify(reopened)}`);
+    }
 
     // U27 Im Hintergrund: Dialog weg, Chip zeigt Fortschritt, App bedienbar, Chip öffnet den Dialog wieder
     {
@@ -576,6 +598,26 @@ async function setupPage(context, { preloadAuth = true } = {}) {
         && when.soon === 'gleich' && /^morgen um \d\d:\d\d Uhr \(in 2[34] Std\. \d+ Min\.\)$/.test(when.tomorrow) && /^am \d\d\.\d\d\. um \d\d:\d\d Uhr \(in 3 Tagen\)$/.test(when.later)
         && /fertig/.test(done.chip) && done.pl === 'PLS1' && /erstellt \(250 Songs\)/.test(done.toast) && link.endsWith('/playlist/PLS1') && srv.deletes === delBefore + 1 && srv.job === null,
       `Job-Start: Liste ${srv.posted?.list?.id}, ${srv.posted?.size} Songs, Markt ${srv.posted?.market}; Status „${running}"; Chip beim Warten „${waitingTitle}", in 10 s „${when.soon}", in 24 h „${when.tomorrow}", in 3 Tagen „${when.later}"; fertig: Chip „${done.chip}", playlistId ${done.pl}, Toast „${done.toast}"; Abhaken ${srv.deletes - delBefore}× → ${JSON.stringify(srv.job)}`);
+
+    // U35 Server-Job mit „Neue erstellen“: Liste geht ohne playlistId an den Server (der legt neu an und verknüpft)
+    {
+      await page.click('#list-options-btn');
+      await page.click('#list-playlist-btn');
+      await page.waitForFunction(() => document.getElementById('lp-start').textContent === 'Aktualisieren', null, { timeout: 5000 }).catch(() => {});
+      const before35 = await page.evaluate(() => ({ shown: !document.getElementById('lp-choice').classList.contains('hidden'),
+        checked: document.querySelector('input[name="lp-target"]:checked')?.value, btn: document.getElementById('lp-start').textContent }));
+      await page.click('input[name="lp-target"][value="new"]');
+      const btn35 = await page.textContent('#lp-start');
+      srv.posted = null;
+      await page.click('#lp-start');
+      await page.waitForFunction(() => !document.getElementById('lp-min').classList.contains('hidden'), null, { timeout: 5000 }).catch(() => {});
+      const posted = srv.posted;
+      await page.click('#lp-cancel').catch(() => {});
+      await page.waitForTimeout(300);
+      check('U35 Server: „Neue erstellen“ schickt die Liste ohne playlistId, Standard war „aktualisieren“',
+        before35.shown && before35.checked === 'update' && before35.btn === 'Aktualisieren' && btn35 === 'Erstellen' && posted?.list?.id && !('playlistId' in posted.list),
+        `vorher ${JSON.stringify(before35)}, danach Button „${btn35}", gesendet: Liste ${posted?.list?.id}, playlistId ${posted?.list && 'playlistId' in posted.list ? posted.list.playlistId : '(keine)'}`);
+    }
 
     // U30 App neu geladen, während der Server noch arbeitet: Chip zeigt den Stand; Abbrechen bricht auf dem Server ab
     srv.job = { id: 'j2', status: 'running', listId: 'l1', listName: 'Metal', size: 250, n: 77, playlistId: 'PLS1' }; srv.steps = [];

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.11.0] — 2026-12-11 — Update or New Playlist
+
+### Added
+- **Playlist to go: update or create new** — if the list already has a linked playlist, the dialog asks: "Update existing" (default, as before) or "Create new". "Create new" creates a separate private playlist; the previous one stays unchanged in Spotify and the list links to the new one from then on (future updates go there). Works in the browser and on the server (the job gets the list without `playlistId`). The choice survives "Connect server". Next time the dialog opens, "Update existing" is selected again.
+
+### Tests
+- `U24`/`U25` extended: choice hidden without a linked playlist, shown with "update" preselected otherwise. `U34` "Create new" in the browser: new playlist, previous one untouched, list links to the new one, default back to "update". `U35` "Create new" with the server job: list sent without `playlistId`.
+
+---
+
 ## [1.10.0] — 2026-12-10 — Spotify Links & Quota
 
 ### Added

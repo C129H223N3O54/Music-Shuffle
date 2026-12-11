@@ -1834,3 +1834,15 @@ a.sp-text-link.sp-has-link:hover { text-decoration: underline; text-underline-of
 .artist-card:hover .card-sp, .album-card:hover .card-sp, .album-browser-card:hover .card-sp { opacity: 1; }
 .search-sp { margin-left: auto; width: 24px; height: 24px; }
 .stat-sp { margin-right: 6px; vertical-align: middle; }
+
+/* ── Playlist für unterwegs: aktualisieren oder neu (v1.11.0) ── */
+.lp-choice { display: flex; gap: 8px; flex-wrap: wrap; margin: 2px 0 10px; }
+.lp-choice-opt {
+  flex: 1 1 140px; display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius);
+  font-size: 0.85rem; color: var(--text2); cursor: pointer;
+  transition: border-color var(--trans), color var(--trans);
+}
+.lp-choice-opt:hover { color: var(--text); }
+.lp-choice-opt:has(input:checked) { border-color: var(--accent); color: var(--text); }
+.lp-choice-opt input { accent-color: var(--accent); margin: 0; }
