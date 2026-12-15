@@ -20,7 +20,8 @@ const fs = require('fs');
 const path = require('path');
 
 const RENEW_AFTER_MS = 182 * 24 * 3600e3; // Spotify: Refresh-Tokens gelten 6 Monate
-const SCOPES = 'playlist-modify-private playlist-modify-public';
+// v2.0.0: + zuletzt gehört („Unterwegs gehört") und Bild-Upload (eigenes Cover der Playlist für unterwegs)
+const SCOPES = 'playlist-modify-private playlist-modify-public user-read-recently-played ugc-image-upload';
 
 function createGrantStore({ file, tokenUrl, meUrl, allowedUsers = [], log = console }) {
   let grant = null;
@@ -122,8 +123,12 @@ function createGrantStore({ file, tokenUrl, meUrl, allowedUsers = [], log = cons
       user: grant.user,
       grantedAt: grant.grantedAt,
       renewBy: grant.grantedAt + RENEW_AFTER_MS,
+      // Rechte, die der Zugang noch nicht hat (ältere Freigabe) → App bietet „neu verbinden" an
+      missingScopes: SCOPES.split(' ').filter(s => !String(grant.scope || '').split(' ').includes(s)),
     };
   }
+
+  const hasScope = s => !!grant && !grant.invalid && String(grant.scope || '').split(' ').includes(s);
 
   function remove() {
     grant = null;
@@ -131,7 +136,7 @@ function createGrantStore({ file, tokenUrl, meUrl, allowedUsers = [], log = cons
     log.log('[Grant] Server-Zugang zu Spotify entfernt');
   }
 
-  return { exchange, accessToken, refresh, status, remove };
+  return { exchange, accessToken, refresh, status, remove, hasScope };
 }
 
 module.exports = { createGrantStore, SCOPES };

@@ -242,12 +242,19 @@ async function showAlbumBrowser(artistId, artistName) {
       card.dataset.albumId = album.id;
       const img  = album.images?.[0]?.url || '';
       const year = album.release_date?.slice(0, 4) || '';
+      // Nichts über dem Cover (Spotify Design Guidelines, v2.0.0) — Auswahl und Link in der Fußzeile
       card.innerHTML = `
-        <div class="album-browser-check ${added ? 'checked' : ''}">✓</div>
-        <img src="${safeUrl(img)}" alt="${escHtml(album.name)}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px"/>
-        <div style="font-size:0.72rem;font-weight:600;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(album.name)}">${escHtml(album.name)}</div>
-        <div style="font-size:0.65rem;color:var(--text3)">${escHtml(year)}</div>
-        ${spotifyLink('album', album.id, 'card-sp')}
+        <img src="${safeUrl(img)}" alt="${escHtml(album.name)}" class="album-card-img"/>
+        <div class="card-foot">
+          <div class="card-meta">
+            <div class="album-card-name" title="${escHtml(album.name)}">${escHtml(album.name)}</div>
+            <div class="album-card-artist">${escHtml(year)}</div>
+          </div>
+          <div class="card-actions">
+            ${spotifyLink('album', album.id, 'card-sp')}
+            <div class="album-browser-check ${added ? 'checked' : ''}" aria-hidden="true">✓</div>
+          </div>
+        </div>
       `;
       if (!added) {
         card.addEventListener('click', () => {
@@ -309,10 +316,16 @@ function renderAlbumGrid() {
       const year = album.release_date?.slice(0, 4) || '';
       card.innerHTML = `
         <img src="${safeUrl(img)}" alt="${escHtml(album.name)}" class="album-card-img"/>
-        <div class="album-card-name" title="${escHtml(album.name)}">${escHtml(album.name)}</div>
-        <div class="album-card-artist">${escHtml(album.artistName)} · ${escHtml(year)}</div>
-        <button class="album-card-remove" data-id="${escHtml(album.id)}" title="${escHtml(I18N.t('msg_remove'))}">✕</button>
-        ${spotifyLink('album', album.id, 'card-sp')}
+        <div class="card-foot">
+          <div class="card-meta">
+            <div class="album-card-name" title="${escHtml(album.name)}">${escHtml(album.name)}</div>
+            <div class="album-card-artist" title="${escHtml(album.artistName)} · ${escHtml(year)}">${escHtml(album.artistName)} · ${escHtml(year)}</div>
+          </div>
+          <div class="card-actions">
+            ${spotifyLink('album', album.id, 'card-sp')}
+            <button class="album-card-remove" data-id="${escHtml(album.id)}" title="${escHtml(I18N.t('msg_remove'))}" aria-label="${escHtml(I18N.t('msg_remove'))}">✕</button>
+          </div>
+        </div>
       `;
       card.querySelector('.album-card-remove').addEventListener('click', e => {
         e.stopPropagation();

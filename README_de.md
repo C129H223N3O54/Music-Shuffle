@@ -2,7 +2,7 @@
 
 > Shuffle durch deine liebsten Spotify-Artists und Genres — kein Algorithmus, nur deine Auswahl.
 
-[![Version](https://img.shields.io/badge/version-1.11.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.0.0-blue.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Vanilla JS](https://img.shields.io/badge/Gebaut%20mit-Vanilla%20JS-yellow)
 ![Spotify API](https://img.shields.io/badge/Spotify-Web%20API%20%2B%20SDK-1DB954)
@@ -310,6 +310,20 @@ Extended Quota (zum Entsperren der eingeschränkten APIs) erfordert seit 2025 25
 - **Sync-Server mit Anmeldung (v1.6.0)** — `ALLOWED_USERS` auf deine Spotify-User-ID setzen; die App schickt ihr Spotify-Token, der Server prüft es bei Spotify. Kein Extra-Passwort, nichts Geheimes in `config.js`
 - **Content-Security-Policy** — nur eigene Skripte und das Spotify-SDK laufen; eingeschleuste Inline-Skripte werden blockiert
 - Alle Listen-Daten (Sync, Import, Speicher) werden geprüft; Bild-URLs und IDs werden vor der Anzeige abgesichert
+
+---
+
+## 📜 Spotify-Entwicklerbedingungen — vor dem Betreiben lesen
+
+Music Shuffle steht **in keiner Verbindung zu Spotify und wird von Spotify weder unterstützt noch gesponsert**. Spotify ist eine Marke der Spotify AB.
+
+Music Shuffle ist zum **Selbstbetreiben** gedacht: Wer eine Instanz betreibt, ist im Sinne von Spotify der Entwickler — mit eigener Client-ID aus dem eigenen Spotify-Developer-Konto — und selbst dafür verantwortlich, die [Spotify Developer Terms](https://developer.spotify.com/personal/documentation/terms), die [Developer Policy](https://developer.spotify.com/personal/documentation/policy) und die [Design Guidelines](https://developer.spotify.com/personal/documentation/design) einzuhalten.
+
+- **Nur private, nicht-kommerzielle Nutzung.** Kein Verkauf, keine Bezahlschranke, keine Nutzung im Unternehmen. Eine „Personal“-App darf höchstens 5 Nutzer haben.
+- **Spotify Premium** ist zum Abspielen nötig (Web Playback SDK).
+- **Instanz mit anderen teilen?** Dann brauchst du eine eigene Datenschutzerklärung (vor der Anmeldung angezeigt) und Nutzungsbedingungen, wie es die Developer Terms (Abschnitt V) verlangen. Die App bringt nur mit, was eine private Einzelnutzer-Instanz braucht.
+- **Was der Code schon erledigt (v2.0.0):** Spotify-Inhalte sind mit dem Spotify-Icon gekennzeichnet und zurück zu Spotify verlinkt (Titel, Künstler, Album, Cover, Kacheln, Listen); Cover werden unverändert gezeigt (kein Weichzeichnen, keine Overlays, kein Zuschnitt, keine Animation; Ecken 4/8 px); Explicit-Titel sind markiert; gecachte Album- und Songlisten werden nach 7 bzw. 21 Tagen aufgefrischt und spätestens nach 30 Tagen gelöscht; **Konto → Spotify trennen und Daten löschen** löscht alles auf dem Server und im Browser — den Zugriff zusätzlich unter [spotify.com/account/apps](https://www.spotify.com/account/apps/) entfernen.
+- Spotifys Rate-Limits und Kontingente gelten pro Developer-Konto (alle eigenen Client-IDs teilen sie sich).
 
 ---
 

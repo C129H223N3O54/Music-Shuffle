@@ -7,6 +7,37 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '2.0.0',
+    date: '2026-12-15',
+    label: { de: 'Playlist für unterwegs 2.0 & Spotify-Regeln', en: 'Playlist to Go 2.0 & Spotify Rules' },
+    added: {
+      de: ['Song-Gedächtnis: Die Playlist für unterwegs merkt sich pro Liste, welche Songs schon in einer ihrer Playlists waren — die nächste bringt nur neue (auch keine anderen Versionen). Künstler ohne neue Songs fallen raus, die Playlist wird mit den anderen gefüllt; „Gedächtnis zurücksetzen“ lässt sie wieder zu',
+           'Neue Optionen bei verknüpfter Playlist: „Bestehende erweitern“ (neue Songs anhängen) und „Rollierend auffrischen“ (tauscht 25/50/100 Songs — zuerst die unterwegs gehörten, dann die ältesten; die Playlist behält ihre Größe)',
+           'Wochenmix: Der Server frischt die Playlist jede Woche automatisch auf — Wochentag und Uhrzeit wählbar, auch wenn die App zu ist',
+           'Unterwegs gehört: Was du in den Playlists für unterwegs hörst, landet in Statistik und Song-Sperre',
+           'Größe wählbar (100/250/500 Songs) und „Nur Neues“: nur Alben der letzten 3/6/12 Monate',
+           'Der Dialog schätzt, wie viele neue Songs die Liste noch hat',
+           'Eigenes Cover für die Playlist im Music-Shuffle-Stil',
+           'Konto-Dialog mit „Spotify trennen“: löscht alle Daten auf dem Server und im Browser'],
+      en: ['Song memory: playlist to go remembers per list which songs were already in one of its playlists — the next one only brings new ones (no other versions either). Artists without new songs drop out, the playlist is filled with the others; "Reset memory" lets them back in',
+           'New options for a linked playlist: "Extend existing" (append new songs) and "Refresh rolling" (swaps 25/50/100 songs — first those played on the go, then the oldest; the playlist keeps its size)',
+           'Weekly mix: the server refreshes the playlist automatically every week — weekday and hour selectable, even with the app closed',
+           'Played on the go: what you play from the playlists to go ends up in stats and the song lock',
+           'Selectable size (100/250/500 songs) and "Only new": albums of the last 3/6/12 months only',
+           'The dialog estimates how many new songs the list has left',
+           'Custom cover for the playlist in Music Shuffle style',
+           'Account dialog with "Disconnect Spotify": deletes all data on the server and in the browser'],
+    },
+    changed: {
+      de: ['Spotify-Regeln (Developer Terms, Design Guidelines): Spotify-Daten werden höchstens 30 Tage zwischengespeichert, Cover nicht mehr weichgezeichnet oder überdeckt (Hintergrund jetzt aus der Coverfarbe, Kachel-Aktionen unter dem Cover), Spotify-Logo bei der Kennzeichnung, Hinweis bei Explicit-Songs',
+           'Bedienung mit Tastatur und Screenreader: Dialoge halten den Fokus, Symbol-Buttons haben Beschriftungen, „Bewegung reduzieren“ wird beachtet',
+           'Nach dem Update einmal „Server neu verbinden“ im Playlist-Dialog — für Cover und „Unterwegs gehört“ braucht der Server neue Rechte'],
+      en: ['Spotify rules (Developer Terms, Design Guidelines): Spotify data is cached for at most 30 days, covers are no longer blurred or overlaid (background now from the cover colour, tile actions below the cover), Spotify logo on the attribution, explicit badge',
+           'Keyboard and screen reader use: dialogs keep focus, icon buttons are labelled, "reduce motion" is respected',
+           'After the update, "Reconnect server" once in the playlist dialog — the server needs new permissions for the cover and "played on the go"'],
+    },
+  },
+  {
     version: '1.11.0',
     date: '2026-12-11',
     label: { de: 'Playlist aktualisieren oder neu', en: 'Update or New Playlist' },

@@ -19,14 +19,16 @@ const auth = { Authorization: `Bearer ${USER_TOKEN}` };
 
 // ── Nachgebautes Spotify ──────────────────────────────────────
 const CATALOG = {}; // artistId → [{ album, tracks }]
-for (const prefix of ['A', 'B', 'C', 'D', 'E', 'F']) {
+for (const prefix of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I']) {
+  // G (J11, Song-Gedächtnis): nur 1 Album à 3 Songs pro Artist → 18 Songs, schnell ausgeschöpft
+  const albumsPer = prefix === 'G' ? 1 : 3, tracksPer = prefix === 'G' ? 3 : 10;
   for (let a = 0; a < 6; a++) {
     const artist = `${prefix}${a}`;
-    CATALOG[artist] = Array.from({ length: 3 }, (_, k) => {
+    CATALOG[artist] = Array.from({ length: albumsPer }, (_, k) => {
       const id = `${artist}AL${k}`;
       return {
-        album: { id, name: `Album ${k}`, album_type: 'album', release_date: '2020-01-01', total_tracks: 10, images: [] },
-        tracks: Array.from({ length: 10 }, (_, j) => ({ id: `${id}T${j}`, name: `${artist} Song ${k}-${j}`, uri: `spotify:track:${id}T${j}`,
+        album: { id, name: `Album ${k}`, album_type: 'album', release_date: prefix === 'H' && k === 0 ? '2026-11-01' : '2020-01-01', total_tracks: tracksPer, images: [] },
+        tracks: Array.from({ length: tracksPer }, (_, j) => ({ id: `${id}T${j}`, name: `${artist} Song ${k}-${j}`, uri: `spotify:track:${id}T${j}`,
           duration_ms: 200000, track_number: j + 1, disc_number: 1, artists: [{ id: artist, name: `Artist ${artist}` }] })),
       };
     });
@@ -37,6 +39,7 @@ const fake = {
   log: [],              // { t, method, path, auth }
   playlists: {},        // id → uris
   created: [],          // Namen neu angelegter Playlists
+  covers: [], recent: [], recentQueries: [],
   delay: 0, rateLimitAt: -1, quotaAt: -1, rateLimitSecs: 2, albumReqs: 0, unauthorizeOnce: false, refreshes: [],
 };
 const FAKE_TOKEN_BODY = () => { const a = `SRV_ACCESS_${fake.n}`; fake.valid.add(a); return a; };
@@ -52,7 +55,7 @@ const fakeServer = http.createServer(async (q, r) => {
     const f = new URLSearchParams(body);
     if (f.get('grant_type') === 'authorization_code') {
       if (f.get('code') !== 'CODE_OK_1234567890' || !f.get('code_verifier')) return json({ error: 'invalid_grant' }, 400);
-      return json({ access_token: FAKE_TOKEN_BODY(), refresh_token: fake.refresh, expires_in: 3600, scope: 'playlist-modify-private playlist-modify-public' });
+      return json({ access_token: FAKE_TOKEN_BODY(), refresh_token: fake.refresh, expires_in: 3600, scope: 'playlist-modify-private playlist-modify-public user-read-recently-played ugc-image-upload' });
     }
     if (f.get('grant_type') === 'refresh_token') {
       fake.refreshes.push(f.get('refresh_token'));
@@ -95,6 +98,12 @@ const fakeServer = http.createServer(async (q, r) => {
     fake.playlists[m[1]] = q.method === 'PUT' ? [...uris] : [...fake.playlists[m[1]], ...uris];
     return json({ snapshot_id: 's' });
   }
+  if ((m = p.match(/^\/v1\/playlists\/(\w+)\/images$/)) && q.method === 'PUT') { fake.covers.push({ id: m[1], type: q.headers['content-type'], body }); return json(undefined, 202); }
+  if (p === '/v1/me/player/recently-played') {
+    fake.recentQueries.push(u.search);
+    const after = +u.searchParams.get('after') || 0;
+    return json({ items: fake.recent.filter(x => Date.parse(x.played_at) > after) });
+  }
   if (/^\/v1\/playlists\/\w+$/.test(p) && q.method === 'PUT') return json(undefined, 200);
   if (p === '/v1/me/library' && q.method === 'PUT') return json(undefined, 200);
   json({ error: { status: 404 } }, 404);
@@ -106,7 +115,7 @@ function start(extraEnv = {}) {
   const env = { ...process.env, ...extraEnv, PORT: String(PORT), DATA_DIR: DIR, WEB_DIR: path.join(__dirname, '..'),
     DATA_FILE: F('lists.json'), STATS_FILE: F('stats.json'), CACHE_FILE: F('cache.json'), BLACKLIST_FILE: F('blacklist.json'),
     TRACKS_FILE: F('tracks.json'), HISTORY_FILE: F('track-history.json'),
-    ALLOWED_USERS: 'kampfmade', ALLOWED_ORIGINS: 'https://shuffle.example',
+    ALLOWED_USERS: 'kampfmade', ALLOWED_ORIGINS: 'https://shuffle.example', TEST_HOOKS: '1',
     SPOTIFY_ME_URL: `${FAKE}/v1/me`, SPOTIFY_API_URL: `${FAKE}/v1`, SPOTIFY_TOKEN_URL: `${FAKE}/api/token`, JOB_MIN_INTERVAL_MS: '0' };
   const p = spawn(process.execPath, [path.join(__dirname, '..', 'sync-server', 'sync-server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   p.stdout.on('data', d => { srvLog += d; }); p.stderr.on('data', d => { srvLog += d; });
@@ -238,6 +247,122 @@ const repeats = uris => { let n = 0; uris.forEach((u, i) => { for (let k = 1; k 
     await req('DELETE', '/api/playlist-job');
   }
 
+  // J11 Song-Gedächtnis (v1.12.0): zweiter Durchgang bringt nur neue Songs; „erweitern“ hängt an (POST, kein PUT),
+  //     ausgeschöpfte Künstler fallen raus (weniger Songs, Grund „Gedächtnis“); GET/DELETE /api/playlist-memory
+  {
+    const run = async (body) => {
+      await req('POST', '/api/playlist-job', body);
+      return waitJob(x => x && !['running', 'waiting', 'saving'].includes(x.status), 30000);
+    };
+    const l = { ...list('lm1', 'G'), name: 'Liste M' };
+    const j1 = await run(jobBody(l, 8));
+    const pid = j1?.playlistId;
+    const p1 = [...(fake.playlists[pid] || [])];
+    await req('DELETE', '/api/playlist-job');
+    const j2 = await run(jobBody({ ...l, playlistId: pid }, 8));
+    const p2 = [...(fake.playlists[pid] || [])];
+    await req('DELETE', '/api/playlist-job');
+    const memMid = (await req('GET', '/api/playlist-memory?listId=lm1')).json;
+    const logStart = fake.log.length, srvStart = srvLog.length;
+    const j3 = await run({ ...jobBody({ ...l, playlistId: pid }, 8), mode: 'append' });
+    const p3 = [...(fake.playlists[pid] || [])];
+    const itemCalls = fake.log.slice(logStart).filter(e => e.path.startsWith(`/v1/playlists/${pid}/items`)).map(e => e.method);
+    const added = p3.slice(p2.length);
+    await req('DELETE', '/api/playlist-job');
+    const memEnd = (await req('GET', `/api/playlist-memory?listId=lm1&playlistId=${pid}`)).json;
+    const reset = await req('DELETE', '/api/playlist-memory?listId=lm1');
+    const memReset = (await req('GET', '/api/playlist-memory?listId=lm1')).json;
+    const overlap12 = p2.filter(u => p1.includes(u)).length;
+    const repeat3 = added.filter(u => p1.includes(u) || p2.includes(u)).length;
+    const extLine = (srvLog.slice(srvStart).match(/\[Job\] Playlist „Liste M" erweitert[^\n]*/) || [''])[0];
+    check('J11 Song-Gedächtnis: 2. Durchgang ohne Wiederholung, Erweitern hängt nur Neues an (POST), Ausgeschöpftes fällt raus, Gedächtnis zurücksetzbar',
+      j1?.status === 'done' && p1.length === 8 && j2?.status === 'done' && p2.length === 8 && overlap12 === 0 && memMid?.songs === 16
+        && j3?.status === 'done' && j3.mode === 'append' && j3.fewer && j3.excluded === 16 && added.length === 2 && repeat3 === 0 && p3.length === 10
+        && itemCalls.length && !itemCalls.includes('PUT') && /erweitert: 2 Songs .*16 gemerkte Songs ausgelassen/.test(extLine)
+        && memEnd?.songs === 18 && memEnd.playlistIds.length >= 10 && reset.status === 200 && memReset?.songs === 0,
+      `1.: ${p1.length}, 2.: ${p2.length} (gleich wie 1.: ${overlap12}), Gedächtnis ${memMid?.songs}; Erweitern: ${j3?.status}/${j3?.mode}, +${added.length} (Wiederholungen ${repeat3}), Playlist ${p3.length}, weniger ${j3?.fewer}, ausgelassen ${j3?.excluded}, Aufrufe ${itemCalls.join('/')}, Log „${extLine}"; danach ${memEnd?.songs} Songs, Reset ${reset.status} → ${memReset?.songs}`);
+  }
+
+  // J13 „Neu von deinen Bands“ (v2.0.0): releasedAfter nimmt nur Alben ab dem Datum
+  {
+    await req('POST', '/api/playlist-job', { ...jobBody({ ...list('lh1', 'H'), name: 'Liste H' }, 20), releasedAfter: '2026-06-01' });
+    const j = await waitJob(x => x && !['running', 'waiting', 'saving'].includes(x.status), 30000);
+    const uris = fake.playlists[j?.playlistId] || [];
+    const old = uris.filter(u => !/AL0T/.test(u));
+    check('J13 Neu von deinen Bands: nur Songs aus Alben ab dem Stichtag',
+      j?.status === 'done' && uris.length === 20 && old.length === 0,
+      `Status ${j?.status}, ${uris.length} Songs, davon aus alten Alben ${old.length}${j?.errorMessage ? ', Fehler ' + j.errorMessage : ''}`);
+    await req('DELETE', '/api/playlist-job');
+  }
+
+  // J14 Eigenes Cover + Unterwegs gehört + Rollierend (v2.0.0): Cover einmal pro Playlist (JPEG), gehörte Songs
+  //     aus der Playlist kommen bei /api/remote-plays an; Rollierend tauscht zuerst die gehörten, dann die ältesten
+  let rollList = null, rollPid = null;
+  {
+    const run = async (body) => { await req('POST', '/api/playlist-job', body); return waitJob(x => x && !['running', 'waiting', 'saving'].includes(x.status), 30000); };
+    const COVER = Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]).toString('base64');
+    rollList = { ...list('lr1', 'I'), name: 'Liste R' };
+    await req('POST', '/api/lists', { lists: [rollList] });
+    const j1 = await run({ ...jobBody(rollList, 20), cover: COVER });
+    rollPid = j1?.playlistId;
+    const p1 = [...(fake.playlists[rollPid] || [])];
+    await req('DELETE', '/api/playlist-job');
+    const grantSt = (await req('GET', '/api/spotify/grant')).json;
+    // unterwegs gehört: 3 Songs aus der Playlist + 1 von woanders
+    const now = Date.now();
+    const item = (uri, k, ctx) => ({ played_at: new Date(now - (10 - k) * 60000).toISOString(), context: ctx,
+      track: { id: uri.split(':').pop(), uri, name: 'x', duration_ms: 1000, artists: [{ id: 'I1', name: 'Artist I1' }] } });
+    const plCtx = { type: 'playlist', uri: `spotify:playlist:${rollPid}` };
+    fake.recent = [item(p1[5], 1, plCtx), item(p1[6], 2, plCtx), item(p1[7], 3, plCtx), item('spotify:track:ZZZZ', 4, { type: 'album', uri: 'spotify:album:X' })];
+    const polled = (await req('POST', '/api/_test/poll')).json?.added;
+    const polledAgain = (await req('POST', '/api/_test/poll')).json?.added;
+    const plays = (await req('GET', '/api/remote-plays')).json?.plays || [];
+    const maxTs = Math.max(...plays.map(x => x.ts));
+    await req('DELETE', `/api/remote-plays?until=${maxTs}`);
+    const playsAfter = (await req('GET', '/api/remote-plays')).json?.plays || [];
+    // rollierend 5 austauschen
+    const j2 = await run({ ...jobBody({ ...rollList, playlistId: rollPid }, 5), mode: 'roll', cover: COVER });
+    const p2 = [...(fake.playlists[rollPid] || [])];
+    await req('DELETE', '/api/playlist-job');
+    const gone = p1.filter(u => !p2.includes(u));
+    const expectGone = [p1[5], p1[6], p1[7], p1[0], p1[1]];
+    const kept = p2.slice(0, 15), added = p2.slice(15);
+    check('J14 Cover einmal (JPEG), Unterwegs gehört (nur aus der Playlist, kein Doppel, abhakbar), Rollierend: gehörte + älteste raus, Größe bleibt',
+      j1?.status === 'done' && p1.length === 20 && !grantSt?.missingScopes?.length
+        && fake.covers.length === 1 && fake.covers[0].id === rollPid && fake.covers[0].type === 'image/jpeg' && fake.covers[0].body === COVER
+        && polled === 3 && polledAgain === 0 && plays.length === 3 && plays.every(x => x.playlistId === rollPid && x.artistId === 'I1') && playsAfter.length === 0
+        && j2?.status === 'done' && j2.mode === 'roll' && j2.rolled === 5 && p2.length === 20
+        && gone.length === 5 && expectGone.every(u => gone.includes(u)) && kept.join() === p1.filter(u => !expectGone.includes(u)).join() && added.every(u => !p1.includes(u)),
+      `1.: ${j1?.status} ${p1.length} Songs, fehlende Rechte ${JSON.stringify(grantSt?.missingScopes)}, Cover ${fake.covers.length}× (${fake.covers[0]?.type}); unterwegs ${polled}/${polledAgain}, gemeldet ${plays.length}, nach Abhaken ${playsAfter.length}; `
+        + `rollierend ${j2?.status}/${j2?.mode} raus ${j2?.rolled}, Größe ${p2.length}, weg ${gone.length} (erwartet dabei ${expectGone.filter(u => gone.includes(u)).length}/5), neue neu ${added.every(u => !p1.includes(u))}${j2?.errorMessage ? ', Fehler ' + j2.errorMessage : ''}`);
+  }
+
+  // J15 Wochenmix (v2.0.0): PUT speichert (ohne Cover/Einstellungen in der Antwort), vor dem Termin passiert
+  //     nichts, danach startet der Job „scheduled" mit der gespeicherten Option; nächster Lauf + 7 Tage; DELETE
+  {
+    const put = await req('PUT', '/api/playlist-schedule', { listId: 'lr1', weekday: 1, hour: 3, tz: 'Europe/Berlin', mode: 'roll', size: 25, recent: 0,
+      settings: { smartShuffle: true }, cover: 'AAAA', lang: 'de', market: 'DE' });
+    const bad = await req('PUT', '/api/playlist-schedule', { weekday: 1 });
+    const sch = put.json?.schedule;
+    const listed = (await req('GET', '/api/playlist-schedule')).json?.schedules || [];
+    const berlin = sch ? new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', weekday: 'short', hour: '2-digit', hourCycle: 'h23' }).format(new Date(sch.nextRun)) : '';
+    const early = (await req('POST', `/api/_test/tick?now=${sch.nextRun - 1000}`)).json?.job;
+    const before = [...(fake.playlists[rollPid] || [])];
+    await req('POST', `/api/_test/tick?now=${sch.nextRun + 1000}`);
+    const j = await waitJob(x => x && !['running', 'waiting', 'saving'].includes(x.status), 30000);
+    const after = [...(fake.playlists[rollPid] || [])];
+    const sch2 = ((await req('GET', '/api/playlist-schedule')).json?.schedules || [])[0];
+    await req('DELETE', '/api/playlist-job');
+    const del = await req('DELETE', '/api/playlist-schedule?listId=lr1');
+    const left = (await req('GET', '/api/playlist-schedule')).json?.schedules || [];
+    const days = sch2 && sch ? Math.round((sch2.nextRun - sch.nextRun) / 86400000) : -1;
+    check('J15 Wochenmix: gespeichert (Mo 03 Uhr Berlin), vorher kein Job, danach „scheduled" rollierend, nächster Lauf +7 Tage, löschbar',
+      put.status === 200 && bad.status === 400 && listed.length === 1 && !('cover' in listed[0]) && !('settings' in listed[0]) && /^Mo/.test(berlin) && /03/.test(berlin)
+        && early === null && j?.status === 'done' && j.scheduled === true && j.mode === 'roll' && j.rolled === 20 && after.length === 25 && after.every(u => !before.includes(u))
+        && days === 7 && del.status === 200 && left.length === 0,
+      `PUT ${put.status}, ungültig ${bad.status}, gelistet ${listed.length} (${Object.keys(listed[0] || {}).join(',')}), Termin ${berlin}; vorher Job ${JSON.stringify(early)}; danach ${j?.status}, scheduled ${j?.scheduled}, ${j?.mode}, raus ${j?.rolled}, Größe ${after.length}; nächster Lauf +${days} Tage; DELETE ${del.status} → ${left.length}${j?.errorMessage ? ', Fehler ' + j.errorMessage : ''}`);
+  }
+
   // J4 Token-Rotation: Spotify lehnt das Access-Token ab (401) → Server erneuert, speichert das NEUE
   //    Refresh-Token (das alte ist danach ungültig), Job läuft weiter
   {
@@ -328,6 +453,23 @@ const repeats = uris => { let n = 0; uris.forEach((u, i) => { for (let k = 1; k 
       before.status === 200 && known1.status === 200 && known2.status === 200 && asked === 1 && freshBlocked.status === 503
         && health && !('spotifyBlockedUntil' in health) && freshAfter.status === 200,
       `vorher ${before.status}, bekannter Login ${known1.status}/${known2.status} (${asked}× gefragt), neuer Login ${freshBlocked.status} → nach der Sperre ${freshAfter.status}, /api/health ${JSON.stringify(health)}`);
+  }
+
+  // J12 „Spotify trennen“ (v2.0.0): DELETE /api/user-data löscht Listen, Statistik, Blacklist, Verlauf,
+  //     Song-Gedächtnis, Job und den Server-Zugang
+  {
+    await req('POST', '/api/lists', { lists: [list('lx1', 'A')] });
+    await req('POST', '/api/playlist-memory', { listId: 'lx1', playlistId: 'PLX1', tracks: ['T1'], ids: ['T1'] });
+    const del = await req('DELETE', '/api/user-data');
+    const lists = (await req('GET', '/api/lists')).json;
+    const stats = (await req('GET', '/api/stats')).json;
+    const mem = (await req('GET', '/api/playlist-memory?listId=lx1')).json;
+    const grantSt = (await req('GET', '/api/spotify/grant')).json;
+    const job = (await req('GET', '/api/playlist-job')).json;
+    check('J12 Spotify trennen: alle Nutzerdaten und der Server-Zugang gelöscht',
+      del.status === 200 && Array.isArray(lists?.lists) && lists.lists.length === 0 && (stats?.plays || []).length === 0 && mem?.songs === 0
+        && grantSt?.connected === false && !fs.existsSync(F('spotify-grant.json')) && job?.job === null,
+      `DELETE ${del.status}, Listen ${lists?.lists?.length}, Plays ${(stats?.plays || []).length}, Gedächtnis ${mem?.songs}, Zugang ${JSON.stringify(grantSt)}, Job ${JSON.stringify(job?.job)}`);
   }
 
   await stop();

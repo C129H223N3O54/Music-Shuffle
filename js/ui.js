@@ -63,6 +63,12 @@ function setSpotifyHref(el, type, id) {
   else { el.removeAttribute('href'); el.classList.remove('sp-has-link'); }
 }
 
+// Altersfreigabe (Developer Policy: muss angezeigt werden, darf nicht verdeckt werden) — v2.0.0
+function explicitBadge() {
+  const t = escHtml(I18N.t('tip_explicit'));
+  return `<span class="explicit-badge" title="${t}" aria-label="${t}">E</span>`;
+}
+
 // ── TRACK ITEM ────────────────────────────────────────────────────────────────
 function createTrackItem(track, num, actions = []) {
   const item = document.createElement('div');
@@ -73,10 +79,10 @@ function createTrackItem(track, num, actions = []) {
     <span class="track-item-num">${num}</span>
     <img class="track-item-img" src="${safeUrl(img)}" alt="" />
     <div class="track-item-info">
-      <div class="track-item-name">${escHtml(track.name)}</div>
-      <div class="track-item-artist">${escHtml(artist)}</div>
+      <div class="track-item-name" title="${escHtml(track.name)}">${track.explicit === true ? explicitBadge() : ''}${escHtml(track.name)}</div>
+      <div class="track-item-artist" title="${escHtml(artist)}">${escHtml(artist)}</div>
     </div>
-    <div class="track-item-actions">${spotifyLink('track', track.id, 'track-item-sp')}${actions.map(a => `<button class="btn-icon" title="${escHtml(a.title)}">${a.icon}</button>`).join('')}</div>`;
+    <div class="track-item-actions">${spotifyLink('track', track.id, 'track-item-sp')}${actions.map(a => `<button class="btn-icon" title="${escHtml(a.title)}" aria-label="${escHtml(a.title)}">${a.icon}</button>`).join('')}</div>`;
   actions.forEach((a, i) => item.querySelectorAll('.track-item-actions .btn-icon')[i]?.addEventListener('click', e => { e.stopPropagation(); a.action(); }));
   return item;
 }
@@ -222,6 +228,53 @@ function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
   const icon = document.getElementById('theme-icon');
   if (icon) icon.textContent = theme === 'light' ? '☀️' : '🌙';
+}
+
+// ── BARRIEREFREIHEIT (v2.0.0, Spotify Accessibility-Empfehlungen) ─────────────
+// Dialoge: Fokus springt hinein, bleibt darin (Tab/Umschalt+Tab) und kehrt beim Schließen zurück.
+// Icon-Buttons ohne Text bekommen ihren Tooltip als aria-label (auch nach Sprachwechsel).
+const _FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea, [tabindex]:not([tabindex="-1"])';
+const _visibleFocusables = el => [...el.querySelectorAll(_FOCUSABLE)].filter(x => x.offsetParent !== null);
+const _modalReturn = new WeakMap();
+function openModal(el)  { el.classList.remove('hidden'); }
+function closeModal(el) { el.classList.add('hidden'); }
+function _labelIconButtons(root = document) {
+  root.querySelectorAll('button[title], a.btn-icon[title]').forEach(b => {
+    if (b.dataset.autoLabel === undefined && b.hasAttribute('aria-label')) return; // eigenes Label
+    if (/[\p{L}\p{N}]/u.test(b.textContent)) return;                                // hat sichtbaren Text
+    b.setAttribute('aria-label', b.title); b.dataset.autoLabel = '1';
+  });
+}
+function initA11y() {
+  document.querySelectorAll('.modal-overlay').forEach(m => {
+    if (!m.hasAttribute('role')) m.setAttribute('role', 'dialog');
+    m.setAttribute('aria-modal', 'true');
+    new MutationObserver(() => {
+      const open = !m.classList.contains('hidden');
+      if (open && !_modalReturn.has(m)) {
+        _modalReturn.set(m, document.activeElement);
+        setTimeout(() => { if (!m.contains(document.activeElement)) _visibleFocusables(m)[0]?.focus(); }, 30);
+      } else if (!open && _modalReturn.has(m)) {
+        const back = _modalReturn.get(m); _modalReturn.delete(m);
+        if (back && document.contains(back)) back.focus?.();
+      }
+    }).observe(m, { attributes: true, attributeFilter: ['class'] });
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Tab') return;
+    const open = [...document.querySelectorAll('.modal-overlay:not(.hidden)')].pop();
+    if (!open) return;
+    const f = _visibleFocusables(open);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (!open.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+  _labelIconButtons();
+  let t = null;
+  new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => _labelIconButtons(), 200); })
+    .observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['title'] });
 }
 
 function initTheme() {

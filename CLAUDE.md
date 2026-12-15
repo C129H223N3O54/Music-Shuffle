@@ -12,7 +12,10 @@ Self-hosted Spotify-PWA (Vanilla JS, kein Build-Schritt) von JEM. Antworten auf 
 - Alle sichtbaren Texte über `I18N.t('key', { vars })` bzw. `data-i18n` / `data-i18n-title`; jeder Schlüssel DE **und** EN in `i18n.js`.
 - Spotify-Metadaten und Cover nur mit Link zurück zu Spotify anzeigen: `spotifyLink(type, id)` bzw. `setSpotifyHref()` in `js/ui.js` (Developer Policy II.4, gilt ab 7.1.2027).
 - Spotify-429 mit `error.reason = "QUOTA_EXCEEDED"` = Kontingent (pro Developer-Account und Endpunktgruppe, bis ~24 h): sperrt nur die Gruppe (`_quota` in `spotify-api.js`), nicht die ganze App. Während einer Sperre wählt Shuffle nur Quellen mit Cache (`canUseArtist/canUseAlbum/canUseGenre`).
-- Cache (`spotify-api.js` + `cache.json`/`tracks.json`): Albumlisten nach 7 Tagen, Songlisten nach 30 Tagen neu fragen; Einträge bleiben, bis sie erfolgreich neu geladen sind (nur über ein Jahr alte fliegen raus, `CACHE_KEEP`).
+- Playlist für unterwegs: Song-Gedächtnis pro Liste in `data/playlist-memory.json` (`createPlaylistMemory` in `playlist-job.js`, API `/api/playlist-memory`) → `buildListPlaylistTracks({ exclude })` schließt diese Songs samt Versionen aus; Ziel im Dialog `_lpTarget` = update/extend/new.
+- Cache (`spotify-api.js` + `cache.json`/`tracks.json`): Albumlisten nach 7 Tagen, Songlisten nach 21 Tagen neu fragen; schlägt das fehl, bleibt der alte Eintrag als Reserve — aber höchstens 30 Tage (`CACHE_KEEP`, Spotify Developer Terms: keine unbegrenzte Speicherung).
+- v2.0.0: Rollierend (`mode: roll`, Reihenfolge in `playlist-memory.json` `meta`), Wochenmix (`createPlaylistSchedule`, `data/playlist-schedule.json`, `/api/playlist-schedule`), Unterwegs gehört (`createRemotePlays`, `data/remote-plays.json`, `/api/remote-plays`), Cover (`makePlaylistCover` in `js/playlist.js`, Upload einmal pro Playlist). Neue Server-Scopes `user-read-recently-played ugc-image-upload` → alte Zugänge melden `missingScopes`. Tests: `TEST_HOOKS=1` öffnet `/api/_test/tick` und `/api/_test/poll`.
+- Spotify-Design: Cover nie weichzeichnen/überdecken/beschneiden, Spotify-Logo nur das offizielle (`icons/brand/spotify-icon.svg`, als Maske einfarbig), selbst nicht nachzeichnen. „Spotify trennen“ = `DELETE /api/user-data`.
 
 ## Tests (vor jedem Release, alle müssen grün sein)
 ```

@@ -1846,3 +1846,86 @@ a.sp-text-link.sp-has-link:hover { text-decoration: underline; text-underline-of
 .lp-choice-opt:hover { color: var(--text); }
 .lp-choice-opt:has(input:checked) { border-color: var(--accent); color: var(--text); }
 .lp-choice-opt input { accent-color: var(--accent); margin: 0; }
+
+/* ══════════════════════════════════════
+   SPOTIFY-REGELN (v2.0.0) — Design Guidelines + Developer Policy
+   ══════════════════════════════════════ */
+/* Cover: nie weichzeichnen, verfremden, animieren oder überlagern; Ecken 4 px (klein/mittel), 8 px (groß).
+   Hintergrund = aus dem Cover gewonnene Farbe (Fallback #191414) statt weichgezeichnetem Cover. */
+.bg-blur {
+  filter: none; transform: none;
+  background: radial-gradient(ellipse at 50% 35%, var(--cover-color, #191414) 0%, transparent 70%);
+  opacity: 0; transition: opacity 0.8s ease;
+}
+.bg-blur.active { opacity: 0.55; }
+.fs-bg {
+  filter: none; transform: none; opacity: 1;
+  background: radial-gradient(ellipse at 50% 40%, var(--cover-color, #191414) 0%, #191414 75%);
+}
+.album-art, .fs-art { border-radius: 8px; }
+.album-art, .album-art.changing, .album-art:not(.changing) { animation: none; transition: none; opacity: 1; transform: none; }
+.album-card-img, .track-item-img, .mini-player-art img { border-radius: 4px; }
+.album-card-img { box-shadow: none; }
+
+/* Kacheln: Aktionen in der Fußzeile, nicht auf dem Cover */
+.card-foot { display: flex; align-items: flex-start; gap: 4px; }
+.card-meta { flex: 1; min-width: 0; }
+.card-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.card-actions .card-sp { position: static; background: none; width: 22px; height: 22px; }
+.album-card .album-card-remove {
+  position: static; opacity: 0.55; background: none; width: 22px; height: 22px;
+}
+.album-card:hover .album-card-remove, .album-card .album-card-remove:focus-visible { opacity: 1; }
+.album-browser-card .album-browser-check { position: static; width: 18px; height: 18px; font-size: 10px; flex-shrink: 0; }
+.album-browser-card.added { opacity: 1; }
+.album-browser-card.added .card-meta { opacity: 0.5; }
+.album-browser-card:hover { transform: none; }
+
+/* Spotify-Icon (offiziell, einfarbig: weiß auf dunkel, schwarz auf hell). Mindestgröße 21 px,
+   Schutzzone = halbe Icon-Höhe. Nie auf Cover-Art. */
+.sp-logo {
+  display: inline-block; width: 21px; height: 21px; flex-shrink: 0;
+  background: currentColor;
+  -webkit-mask: url('icons/brand/spotify-icon.svg') center / contain no-repeat;
+          mask: url('icons/brand/spotify-icon.svg') center / contain no-repeat;
+}
+.sp-attrib { margin-top: 12px; }
+.sp-attrib-link {
+  display: inline-flex; align-items: center; gap: 10px; padding: 10px;
+  color: var(--text2); text-decoration: none; font-size: 0.72rem;
+}
+.sp-attrib-link .sp-logo { color: #fff; }
+:root[data-theme="light"] .sp-attrib-link .sp-logo { color: #000; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .sp-attrib-link .sp-logo { color: #000; } }
+.sp-attrib-link:hover span:last-child { text-decoration: underline; }
+
+/* Altersfreigabe */
+.explicit-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 16px; height: 16px; padding: 0 3px; margin-right: 6px;
+  border-radius: 3px; background: var(--text2); color: var(--bg2, #1A1A1A);
+  font-size: 0.62rem; font-weight: 700; line-height: 1; vertical-align: 1px; flex-shrink: 0;
+}
+.track-name-row .explicit-badge { margin: 0; }
+.explicit-badge.hidden { display: none; }
+
+/* Konto-Dialog */
+.modal-sep { border: none; border-top: 1px solid var(--border); margin: 18px 0 12px; }
+.modal h4 { font-size: 0.95rem; margin-bottom: 6px; }
+
+/* Barrierefreiheit: Systemeinstellung „Bewegung reduzieren" respektieren */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Playlist für unterwegs: Größe + Auswahl (v2.0.0) */
+.lp-options { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 4px 0 8px; }
+.lp-opt { display: flex; align-items: center; gap: 8px; font-size: 0.82rem; color: var(--text2); }
+.lp-opt select { background: var(--bg4); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font: inherit; min-height: 32px; }
+.lp-opt-hint { color: var(--text3); font-size: 0.75rem; }
+.lp-remaining { color: var(--text3); font-size: 0.78rem; }
+.lp-schedule { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 4px 0 8px; font-size: 0.82rem; color: var(--text2); }
+.lp-schedule select { background: var(--bg4); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font: inherit; min-height: 32px; }
+.lp-schedule input[type="checkbox"] { accent-color: var(--accent); width: 18px; height: 18px; }
+.lp-scopes { font-size: 0.78rem; color: var(--text3); }

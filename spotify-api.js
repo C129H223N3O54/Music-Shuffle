@@ -23,11 +23,11 @@ const SpotifyAPI = (() => {
   // 24 h — kostete bis zu ~400 Anfragen am Tag), Songlisten pro Album nach 30 Tagen (ändern sich
   // praktisch nie).
   const CACHE_TTL       = 7 * DAY_MS;
-  const TRACK_CACHE_TTL = 30 * DAY_MS;
-  // Einträge bleiben, bis sie erfolgreich neu geladen sind — antwortet Spotify nicht (Kontingent,
-  // Sperre, offline), gilt der alte Stand weiter. Nur nie mehr Erneuertes (z. B. Künstler, die in
-  // keiner Liste mehr stehen) fällt nach einem Jahr raus, damit der Cache nicht endlos wächst.
-  const CACHE_KEEP = 365 * DAY_MS;
+  const TRACK_CACHE_TTL = 21 * DAY_MS;
+  // Spotify Developer Terms IV.3 (v2.0.0): Inhalte nicht dauerhaft speichern. Nach 7 bzw. 21 Tagen
+  // wird neu gefragt; antwortet Spotify nicht (Kontingent, Sperre, offline), gilt der alte Stand
+  // als Reserve weiter — aber höchstens 30 Tage nach dem Laden, dann wird er gelöscht.
+  const CACHE_KEEP = 30 * DAY_MS;
   const MIN_INTERVAL = 1000;
   const MAX_INTERVAL = 4000;   // nach 429 wird der Abstand bis hierhin gestreckt
   const RELAX_AFTER  = 120000; // ohne neues 429 danach schrittweise zurück auf MIN_INTERVAL
@@ -117,7 +117,7 @@ const SpotifyAPI = (() => {
   // Der Browser-Login bleibt unberührt: Spotify rotiert Refresh-Tokens, ein geteiltes
   // Token würde den Browser abmelden. Code + Verifier gehen an den Server, der tauscht
   // selbst ein — das Server-Token sieht der Browser nie.
-  const SERVER_SCOPES = 'playlist-modify-private playlist-modify-public';
+  const SERVER_SCOPES = 'playlist-modify-private playlist-modify-public user-read-recently-played ugc-image-upload'; // v2.0.0: + „Unterwegs gehört", eigenes Cover
   async function startServerGrant() {
     if (!_clientId) throw new Error('Client ID not set');
     const { verifier, challenge } = await _pkce();
@@ -417,7 +417,7 @@ const SpotifyAPI = (() => {
   function _slimTrack(t) {
     return {
       id: t.id, name: t.name, uri: t.uri, duration_ms: t.duration_ms,
-      track_number: t.track_number, disc_number: t.disc_number,
+      track_number: t.track_number, disc_number: t.disc_number, explicit: t.explicit === true,
       artists: (t.artists || []).map(a => ({ id: a.id, name: a.name })),
       albumArt: t.albumArt || '',
       album: t.album ? { id: t.album.id, name: t.album.name, release_date: t.album.release_date,
@@ -517,8 +517,12 @@ const SpotifyAPI = (() => {
   ];
   const RE_COMMENTARY = /\b(commentary|kommentar)\b/i;
 
+  // Veröffentlichungsdatum als vergleichbarer Text: „2026" → „2026-12-31", „2026-05" → „2026-05-31"
+  function _releaseEnd(d) { d = String(d || ''); return d.length === 4 ? d + '-12-31' : d.length === 7 ? d + '-31' : d; }
   function _albumPassesFilters(a, filters) {
     const n = a.name || '';
+    // Nur Neuerscheinungen (v2.0.0, Playlist für unterwegs): erschienen am/nach releasedAfter (JJJJ-MM-TT)
+    if (filters.releasedAfter && _releaseEnd(a.release_date) < filters.releasedAfter) return false;
     if (filters.noLive && (RE_LIVE_ALBUM.test(n) || a.album_type === 'live')) return false;
     if (filters.noCommentary && RE_COMMENTARY.test(n)) return false;
     if (filters.yearFrom || filters.yearTo) {
@@ -660,7 +664,9 @@ const SpotifyAPI = (() => {
   function _keyOfTrack(t) { return _songKey(t.name) || t.id; }
 
   // state.unavailable: Alben übersprungen, weil Spotify gerade sperrt — „nichts gefunden" heißt dann NICHT „erschöpft"
-  async function _sampleTrack(albums, { filters, blacklist, history, onlyNew, played, useLock, state = {} }) {
+  // exclude (v1.12.0): Songs, die schon in einer Playlist für unterwegs dieser Liste waren — wie die
+  // Song-Sperre (alle Versionen eines Songs), aber ohne Zurücksetzen
+  async function _sampleTrack(albums, { filters, blacklist, history, onlyNew, played, useLock, state = {}, exclude = null }) {
     const raw = new Map(), known = new Map(), failed = new Set();
     const addKnown = (album, tracks) => { raw.set(album.id, tracks); known.set(album.id, _applyFilters(tracks, filters, blacklist)); };
     for (const a of albums) if (_isTracksCached(a.id)) addKnown(a, _trackCache.get(a.id).tracks); // ohne Auffrischen
@@ -675,10 +681,12 @@ const SpotifyAPI = (() => {
     let fetches = 0, pending = null;
     for (let guard = 0; guard < albums.length * 2 + 4; guard++) {
       const idx = _buildSongIndex([...known.values()]);
-      const playedKeys = new Set();
+      const playedKeys = new Set(), excludedKeys = new Set();
       if (useLock) for (const tracks of raw.values()) for (const t of tracks) if (played.has(t.id)) playedKeys.add(_keyOfTrack(t));
+      if (exclude?.size) for (const tracks of raw.values()) for (const t of tracks) if (exclude.has(t.id)) excludedKeys.add(_keyOfTrack(t));
       const isEligible = t => idx.canonical.has(t.id)
         && !(useLock && (played.has(t.id) || playedKeys.has(_keyOfTrack(t))))
+        && !(exclude && (exclude.has(t.id) || excludedKeys.has(_keyOfTrack(t))))
         && !(onlyNew && history.has(t.id));
 
       const eligibleOf = new Map();
@@ -722,13 +730,13 @@ const SpotifyAPI = (() => {
   // inFlight: IDs, die schon in der Queue stehen. Sie bleiben auch nach einem Reset
   // (Diskografie erschöpft) gesperrt — sonst konnte ein Song, der gerade erst
   // eingereiht wurde, gleich noch einmal gezogen werden.
-  async function getRandomTrack(artistId, filters={}, blacklist=new Set(), history=new Set(), onlyNew=false, artistTrackHistory={}, artistRepeatLimit=3, inFlight=[]) {
+  async function getRandomTrack(artistId, filters={}, blacklist=new Set(), history=new Set(), onlyNew=false, artistTrackHistory={}, artistRepeatLimit=3, inFlight=[], exclude=null) {
     const albums = (await _getCachedAlbums(artistId)).filter(a => _albumPassesFilters(a, filters));
     if (!albums.length) return null;
     // Alle gespielten Songs dieses Artists sperren — erst resetten wenn Diskografie erschöpft
     const played = new Set(artistTrackHistory[artistId] || []);
     const state = { unavailable: false };
-    const opts = { filters, blacklist, history, onlyNew, played, useLock: played.size > 0, state };
+    const opts = { filters, blacklist, history, onlyNew, played, useLock: played.size > 0, state, exclude };
     let t = await _sampleTrack(albums, opts);
     if (!t && onlyNew) t = await _sampleTrack(albums, { ...opts, onlyNew: false });
     // Nichts gefunden, weil Spotify gerade Songlisten sperrt? Dann ist die Diskografie nicht
@@ -747,15 +755,45 @@ const SpotifyAPI = (() => {
 
   async function getArtistAlbumsFull(artistId) { return _getCachedAlbums(artistId); }
 
+  // Wie viel Neues gibt die Liste noch her? (v2.0.0, Playlist für unterwegs) — nur aus dem Cache,
+  // ohne Anfragen. Songs zählen einmal pro Name und Künstler (wie die Song-Sperre); ausgeschlossene
+  // (Song-Gedächtnis) fallen weg. Nicht geladene Alben zählen mit total_tracks (geschätzt).
+  // → { songs, exhausted, unknown, approx }
+  function estimateNewSongs(artistIds, { exclude = null, filters = {}, blacklist = new Set() } = {}) {
+    let songs = 0, exhausted = 0, unknown = 0, approx = false;
+    for (const id of artistIds) {
+      const c = _albumCache.get(id);
+      if (!c) { unknown++; continue; }
+      const keys = new Set(), excludedKeys = new Set();
+      let guessed = 0;
+      for (const a of c.albums.filter(a => _albumPassesFilters(a, filters))) {
+        const t = _trackCache.get(a.id);
+        if (!t) { guessed += Math.max(0, a.total_tracks || 0); continue; }
+        for (const x of t.tracks) if (exclude?.has(x.id)) excludedKeys.add(_keyOfTrack(x));
+        for (const x of _applyFilters(t.tracks, filters, blacklist)) keys.add(_keyOfTrack(x));
+      }
+      let n = [...keys].filter(k => !excludedKeys.has(k)).length;
+      if (guessed) { approx = true; n += guessed; }
+      if (!n) exhausted++;
+      songs += n;
+    }
+    return { songs, exhausted, unknown, approx };
+  }
+
   // Einzelnes Album aus der Liste. played = Song-Sperre des Album-Artists: Songs, die
   // schon gespielt wurden (auch als Single/auf anderem Album), werden übersprungen,
   // solange das Album noch andere hat. artistId wird mitgegeben, damit die App sperrt.
   // filters = Filter der Liste (Live, Akustik, …). Bleibt nach dem Filtern nichts übrig
   // (z.B. ein bewusst hinzugefügtes Live-Album), wird ungefiltert gezogen.
-  async function getRandomTrackFromAlbum(albumId, albumData, blacklist=new Set(), history=new Set(), onlyNew=false, played=new Set(), filters={}) {
+  async function getRandomTrackFromAlbum(albumId, albumData, blacklist=new Set(), history=new Set(), onlyNew=false, played=new Set(), filters={}, exclude=null) {
     const all = await _getCachedTracks(albumId, albumData);
     let tracks = _applyFilters(all, filters, blacklist);
     if (!tracks.length) tracks = _applyFilters(all, {}, blacklist);
+    if (exclude?.size) { // schon in einer Playlist dieser Liste (alle Versionen) — strikt, ohne Ausweichen
+      const keys = new Set();
+      for (const c of _trackCache.values()) for (const t of c.tracks) if (exclude.has(t.id)) keys.add(_keyOfTrack(t));
+      tracks = tracks.filter(t => !exclude.has(t.id) && !keys.has(_keyOfTrack(t)));
+    }
     if (onlyNew) { const f=tracks.filter(t=>!history.has(t.id)); if(f.length) tracks=f; }
     if (played.size) {
       const playedKeys = new Set();
@@ -810,6 +848,18 @@ const SpotifyAPI = (() => {
   async function replacePlaylistItems(id, uris) {
     await _fetch(`/playlists/${_sid(id)}/items`, { method: 'PUT', body: JSON.stringify({ uris: uris.slice(0, 100) }) });
     for (let i = 100; i < uris.length; i += 100) {
+      await _fetch(`/playlists/${_sid(id)}/items`, { method: 'POST', body: JSON.stringify({ uris: uris.slice(i, i + 100) }) });
+    }
+  }
+
+  // Eigenes Cover (v2.0.0): JPEG als Base64, max. 256 KB, Scope ugc-image-upload
+  async function uploadPlaylistCover(id, base64Jpeg) {
+    await _fetch(`/playlists/${_sid(id)}/images`, { method: 'PUT', body: base64Jpeg, headers: { 'Content-Type': 'image/jpeg' } });
+  }
+
+  // Songs anhängen (v1.12.0, „Bestehende erweitern"), höchstens 100 pro Anfrage
+  async function appendPlaylistItems(id, uris) {
+    for (let i = 0; i < uris.length; i += 100) {
       await _fetch(`/playlists/${_sid(id)}/items`, { method: 'POST', body: JSON.stringify({ uris: uris.slice(i, i + 100) }) });
     }
   }
@@ -873,14 +923,14 @@ const SpotifyAPI = (() => {
     getDevices, playTrack, setVolume, seek, transferPlayback, setRepeat,
     getRandomTrack, getArtistAlbumsFull, getRandomTrackFromAlbum,
     getAlbumTracks, getArtistTrackStatus, createPlaylist,
-    replacePlaylistItems, updatePlaylistDetails, savePlaylistToLibrary,
+    replacePlaylistItems, appendPlaylistItems, updatePlaylistDetails, savePlaylistToLibrary, uploadPlaylistCover,
     startServerGrant, takeServerGrantCallback,
     getRandomTrackByGenre, getAvailableGenres,
     setServerCacheUrl, loadServerCache, loadServerTrackCache, syncFetch,
     failureCount: () => _failures,
     adoptRateLimit,
     // Wie lange noch gesperrt (Rate-Limit oder Kontingent irgendeiner Gruppe), in ms
-    canUseArtist, canUseAlbum, canUseGenre,
+    canUseArtist, canUseAlbum, canUseGenre, estimateNewSongs,
     rateLimitedFor: () => Math.max(0, _blockedUntil - Date.now(), ...[..._quota.values()].map(q => q.until - Date.now())),
     quotaBlocked: () => [..._quota.values()].some(q => q.until > Date.now()),
   };

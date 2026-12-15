@@ -375,6 +375,17 @@ async function setupPage(context, { preloadAuth = true } = {}) {
         `Auswahl ${JSON.stringify(fresh.choice)}, danach Button „${fresh.btn}", Ziel „${fresh.target}", ${c4.join(' | ')}, playlistId ${fresh.id}, Namen „${name2}" (${no2}) → „${name3}" → aktualisiert „${name3upd}", wieder geöffnet ${JSON.stringify(reopened)}`);
     }
 
+    // U38 „Bestehende erweitern“ im Browser: Songs werden angehängt (POST), nicht überschrieben; nur der Name wird gesetzt
+    {
+      const r6 = requests.length;
+      const res = await page.evaluate(() => saveListPlaylist(getActiveList(), ['spotify:track:x1', 'spotify:track:x2'], { append: true }));
+      const c6 = spotifyCalls(r6);
+      const det = requests.slice(r6).find(r => r.method === 'PUT' && /\/playlists\/\w+$/.test(r.url));
+      check('U38 Erweitern im Browser: POST an die verknüpfte Playlist, kein PUT der Songs, Beschreibung bleibt',
+        res.appended === true && res.created === false && /^POST \/playlists\/\w+\/items \| PUT \/playlists\/\w+ \| PUT \/me\/library/.test(c6.join(' | ')) && det && !('description' in JSON.parse(det.body)),
+        `${c6.join(' | ')}, Ergebnis ${JSON.stringify(res)}, Details ${det?.body}`);
+    }
+
     // U27 Im Hintergrund: Dialog weg, Chip zeigt Fortschritt, App bedienbar, Chip öffnet den Dialog wieder
     {
       SAVE_DELAY = 1500;
@@ -502,7 +513,7 @@ async function setupPage(context, { preloadAuth = true } = {}) {
 
   // Logout stoppt den stummen Audio-Anker
   await page.evaluate(() => window.__emit({ paused: false }));
-  await page.click('#logout-btn');
+  await page.click('#logout-btn'); await page.click('#account-logout');
   await page.waitForTimeout(300);
   const silentAfterLogout = await page.evaluate(() => !!(_silentAudio && !_silentAudio.paused));
   check('U12 Nach Logout ist der stumme Audio-Loop gestoppt', !silentAfterLogout, `läuft noch: ${silentAfterLogout}`);
@@ -579,7 +590,7 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     const back = await page.evaluate(() => ({ search: location.search, auth: localStorage.getItem('spotify_auth'), start: document.getElementById('lp-start').textContent,
       mode: document.getElementById('lp-mode').textContent, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }));
     check('U28 „Server verbinden": eigene Freigabe nur für Playlists, Code + Verifier an den Server, Browser-Login unverändert, Dialog wieder offen',
-      intro.local && /Server verbinden/.test(intro.mode) && authUrl.searchParams.get('scope') === 'playlist-modify-private playlist-modify-public'
+      intro.local && /Server verbinden/.test(intro.mode) && authUrl.searchParams.get('scope') === 'playlist-modify-private playlist-modify-public user-read-recently-played ugc-image-upload'
         && /^srv/.test(authUrl.searchParams.get('state')) && srv.grantPost?.code === 'SRVCODE1234567' && srv.grantPost.codeVerifier?.length >= 43
         && back.search === '' && back.auth === authBefore && /Server mit Spotify verbunden/.test(back.toast) && back.start === 'Erstellen' && /NAS/.test(back.mode),
       `Intro: „${intro.mode.slice(0, 40)}…", Browser-Button ${intro.local}; Scope ${authUrl.searchParams.get('scope')}; an Server: ${srv.grantPost ? 'Code ' + srv.grantPost.code + ', Verifier ' + srv.grantPost.codeVerifier?.length + ' Zeichen' : '—'}; zurück: URL „${back.search}", Login gleich ${back.auth === authBefore}, Button „${back.start}", Toast „${back.toast}"`);
@@ -630,6 +641,107 @@ async function setupPage(context, { preloadAuth = true } = {}) {
         before35.shown && before35.checked === 'update' && before35.btn === 'Aktualisieren' && btn35 === 'Erstellen' && posted?.list?.id && !('playlistId' in posted.list)
           && posted.list.playlistNo === 2 && posted.list.playlistSeq === 2,
         `vorher ${JSON.stringify(before35)}, danach Button „${btn35}", gesendet: Liste ${posted?.list?.id}, playlistId ${posted?.list && 'playlistId' in posted.list ? posted.list.playlistId : '(keine)'}, Nummer ${posted?.list?.playlistNo}/${posted?.list?.playlistSeq}`);
+    }
+
+    // U37 Song-Gedächtnis + Erweitern (v1.12.0): drei Optionen, „Gemerkt: 42 Songs …“, Zurücksetzen erst beim
+    //     zweiten Klick (DELETE), „Bestehende erweitern“ schickt mode „append“ mit der verknüpften Playlist
+    {
+      srv.mem = { songs: 42, deletes: 0 };
+      await page.route(`${SYNC}/api/playlist-memory**`, route => {
+        if (route.request().method() === 'DELETE') { srv.mem.deletes++; srv.mem.songs = 0; return fulfill(route, 200, { success: true, songs: 0 }); }
+        return fulfill(route, 200, { songs: srv.mem.songs, ids: [], playlistIds: [] });
+      });
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await page.click('#list-options-btn');
+      await page.click('#list-playlist-btn');
+      await page.waitForFunction(() => { const b = document.getElementById('lp-start'); return !b.disabled && !document.getElementById('lp-memory').classList.contains('hidden'); }, null, { timeout: 5000 }).catch(() => {});
+      const intro = await page.evaluate(() => ({
+        options: [...document.querySelectorAll('input[name="lp-target"]')].map(r => r.value).join(),
+        memory: document.getElementById('lp-memory').classList.contains('hidden') ? '' : document.getElementById('lp-memory-text').textContent,
+      }));
+      await page.click('input[name="lp-target"][value="extend"]');
+      const ext = await page.evaluate(() => ({ btn: document.getElementById('lp-start').textContent, target: document.getElementById('lp-target').textContent }));
+      await page.click('#lp-memory-reset');
+      const armed = { text: await page.textContent('#lp-memory-reset'), deletes: srv.mem.deletes };
+      await page.click('#lp-memory-reset');
+      await page.waitForFunction(() => document.getElementById('lp-memory').classList.contains('hidden'), null, { timeout: 3000 }).catch(() => {});
+      const afterReset = await page.evaluate(() => ({ hidden: document.getElementById('lp-memory').classList.contains('hidden'),
+        toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }));
+      const postReq = page.waitForRequest(r => r.url().endsWith('/api/playlist-job') && r.method() === 'POST', { timeout: 8000 }).catch(() => null);
+      await page.click('#lp-start');
+      const pr = await postReq;
+      const posted = pr ? JSON.parse(pr.postData() || '{}') : null;
+      await page.waitForFunction(() => !document.getElementById('lp-min').classList.contains('hidden'), null, { timeout: 5000 }).catch(() => {});
+      await page.click('#lp-cancel').catch(() => {});
+      await page.waitForTimeout(300);
+      check('U37 Dialog: aktualisieren/erweitern/neu, „Gemerkt: 42 Songs“, Zurücksetzen erst beim 2. Klick, „Erweitern“ schickt mode append',
+        intro.options === 'update,extend,roll,new' && /^Gemerkt: 42 Songs aus früheren Playlists/.test(intro.memory)
+          && ext.btn === 'Erweitern' && /werden 250 neue Songs angehängt/.test(ext.target)
+          && armed.text === 'Wirklich zurücksetzen?' && armed.deletes === 0 && srv.mem.deletes === 1 && afterReset.hidden && /Gedächtnis der Liste zurückgesetzt/.test(afterReset.toast)
+          && posted?.mode === 'append' && !!posted.list?.playlistId,
+        `Optionen ${intro.options}, Gedächtnis „${intro.memory}", Erweitern: Button „${ext.btn}", Ziel „${ext.target}"; Reset: 1. Klick „${armed.text}" (${armed.deletes} DELETE), danach ${srv.mem.deletes} DELETE, Zeile weg ${afterReset.hidden}, Toast „${afterReset.toast}"; gesendet mode ${posted?.mode}, playlistId ${posted?.list?.playlistId}`);
+    }
+
+    // U41 v2.0.0: „Rollierend“ (nur Server) schickt mode roll + Größe 50, Cover als JPEG; Wochenmix speichern/löschen
+    //     per PUT/DELETE /api/playlist-schedule; fehlende Rechte → Hinweis „Server neu verbinden“
+    {
+      srv.grant = { connected: true, user: 'kampfmade', missingScopes: ['ugc-image-upload'] };
+      srv.sched = { puts: [], deletes: 0 };
+      await page.route(`${SYNC}/api/playlist-schedule**`, route => {
+        const m = route.request().method();
+        if (m === 'PUT') { const b = JSON.parse(route.request().postData()); srv.sched.puts.push(b); return fulfill(route, 200, { schedule: { ...b, nextRun: Date.now() + 86400000 } }); }
+        if (m === 'DELETE') { srv.sched.deletes++; return fulfill(route, 200, { success: true }); }
+        return fulfill(route, 200, { schedules: [] });
+      });
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await page.click('#list-options-btn');
+      await page.click('#list-playlist-btn');
+      await page.waitForFunction(() => !document.getElementById('lp-schedule').classList.contains('hidden'), null, { timeout: 5000 }).catch(() => {});
+      const vis = await page.evaluate(() => ({ roll: !document.getElementById('lp-choice-roll').classList.contains('hidden'),
+        sched: !document.getElementById('lp-schedule').classList.contains('hidden'), scopes: !document.getElementById('lp-scopes').classList.contains('hidden') }));
+      await page.click('input[name="lp-target"][value="roll"]');
+      const roll = await page.evaluate(() => ({ btn: document.getElementById('lp-start').textContent, target: document.getElementById('lp-target').textContent,
+        sizeHidden: document.getElementById('lp-size-row').classList.contains('hidden'), rollShown: !document.getElementById('lp-roll-row').classList.contains('hidden') }));
+      await page.selectOption('#lp-sched-day', '5');
+      await page.check('#lp-sched-on');
+      await page.waitForFunction(() => /Nächster Lauf/.test(document.getElementById('lp-sched-info').textContent), null, { timeout: 3000 }).catch(() => {});
+      const info = await page.textContent('#lp-sched-info');
+      await page.uncheck('#lp-sched-on');
+      await page.waitForTimeout(300);
+      const postReq = page.waitForRequest(r => r.url().endsWith('/api/playlist-job') && r.method() === 'POST', { timeout: 8000 }).catch(() => null);
+      await page.click('#lp-start');
+      const pr = await postReq;
+      const posted = pr ? JSON.parse(pr.postData() || '{}') : null;
+      await page.waitForFunction(() => !document.getElementById('lp-min').classList.contains('hidden'), null, { timeout: 5000 }).catch(() => {});
+      await page.click('#lp-cancel').catch(() => {});
+      await page.waitForTimeout(300);
+      const put = srv.sched.puts[0] || {};
+      const jpeg = typeof posted?.cover === 'string' && Buffer.from(posted.cover.slice(0, 8), 'base64')[0] === 0xFF && posted.cover.length < 350000;
+      check('U41 Rollierend schickt mode roll/50 + JPEG-Cover; Wochenmix PUT (Fr, roll, Zeitzone) + DELETE; Hinweis bei fehlenden Rechten',
+        vis.roll && vis.sched && vis.scopes && roll.btn === 'Auffrischen' && /50 Songs ausgetauscht/.test(roll.target) && roll.sizeHidden && roll.rollShown
+          && put.weekday === 5 && put.mode === 'roll' && put.size === 50 && !!put.tz && /Nächster Lauf/.test(info) && srv.sched.deletes === 1
+          && posted?.mode === 'roll' && posted.size === 50 && jpeg,
+        `sichtbar ${JSON.stringify(vis)}, rollierend ${JSON.stringify(roll)}, PUT ${JSON.stringify({ weekday: put.weekday, mode: put.mode, size: put.size, tz: put.tz })}, Info „${info}", DELETE ${srv.sched.deletes}; gesendet mode ${posted?.mode}, size ${posted?.size}, Cover JPEG ${jpeg} (${posted?.cover?.length} Zeichen)`);
+      srv.grant = { connected: true, user: 'kampfmade' };
+    }
+
+    // U42 v2.0.0: Unterwegs Gehörtes übernehmen — Statistik (remote) + Song-Sperre, danach DELETE ?until=
+    {
+      const plays = [{ trackId: 'RT1', name: 'Unterwegs 1', artistId: 'a1', artistName: 'Band', ts: Date.now() - 7200000, duration: 200000 },
+                     { trackId: 'RT2', name: 'Unterwegs 2', artistId: 'a1', artistName: 'Band', ts: Date.now() - 3600000, duration: 180000 }];
+      let ackUntil = null;
+      await page.route(`${SYNC}/api/remote-plays**`, route => {
+        if (route.request().method() === 'DELETE') { ackUntil = +new URL(route.request().url()).searchParams.get('until'); return fulfill(route, 200, { success: true }); }
+        return fulfill(route, 200, { plays: ackUntil ? [] : plays });
+      });
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      const n = await page.evaluate(() => importRemotePlays());
+      const st = await page.evaluate(() => ({ remote: State.stats.plays.filter(p => p.remote).map(p => p.trackId).join(),
+        hist: (State.artistTrackHistory.a1 || []).filter(id => id.startsWith('RT')).join(), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }));
+      const again = await page.evaluate(() => importRemotePlays());
+      check('U42 Unterwegs gehört: 2 Plays in Statistik + Song-Sperre, Toast, abgehakt bis zum letzten Zeitpunkt, kein Doppelimport',
+        n === 2 && st.remote === 'RT1,RT2' && st.hist === 'RT1,RT2' && /2 unterwegs gehörte Songs/.test(st.toast) && ackUntil === plays[1].ts && again === 0,
+        `übernommen ${n}, Statistik ${st.remote}, Sperre ${st.hist}, Toast „${st.toast}", until ${ackUntil}, zweiter Lauf ${again}`);
     }
 
     // U30 App neu geladen, während der Server noch arbeitet: Chip zeigt den Stand; Abbrechen bricht auf dem Server ab
@@ -711,6 +823,58 @@ async function setupPage(context, { preloadAuth = true } = {}) {
       plays36 >= 1 && r36.queue > 0 && r36.qArtists === 'A1' && q1Req === 0 && !/Kontingent/.test(r36.toast),
       `Abspielen ${plays36}×, Queue ${r36.queue} (${r36.qArtists}), Anfragen für Q1 ${q1Req}, Toasts „${r36.toast}"`);
     QUOTA = false;
+
+    // U40 Spotify-Regeln (v2.0.0): Hintergrund ohne weichgezeichnetes Cover, Cover-Ecken 8 px, Aktionen der
+    //     Album-Kachel unter dem Cover statt darauf, Spotify-Icon bei der Kennzeichnung, Explicit-Hinweis
+    {
+      const r40 = await page.evaluate(() => {
+        const l = getActiveList();
+        l.albums = [{ id: 'AL1', name: 'Harlekin', artistId: 'A1', artistName: 'ROBSE', images: [], release_date: '2020-01-01' }];
+        renderAlbumGrid();
+        renderNowPlaying({ ...State.currentTrack, explicit: true });
+        const cs = id => getComputedStyle(document.getElementById(id));
+        const img = document.querySelector('.album-card .album-card-img').getBoundingClientRect();
+        const link = document.querySelector('.album-card .card-sp')?.getBoundingClientRect();
+        const row = createTrackItem({ id: 'T9', name: 'Song', artist: 'X', explicit: true }, 1);
+        const logo = document.querySelector('#now-playing .sp-logo');
+        return {
+          bgImage: cs('bg-blur').backgroundImage, bgFilter: cs('bg-blur').filter, fsImage: cs('fs-bg').backgroundImage, fsFilter: cs('fs-bg').filter,
+          radius: cs('album-art').borderTopLeftRadius, artAnim: cs('album-art').animationName,
+          linkBelowCover: !!link && link.top >= img.bottom - 1,
+          logo: !!logo && getComputedStyle(logo).width === '21px' && /spotify-icon\.svg/.test(getComputedStyle(logo).maskImage || getComputedStyle(logo).webkitMaskImage),
+          explicitNow: !document.getElementById('track-explicit').classList.contains('hidden'),
+          explicitRow: !!row.querySelector('.explicit-badge'),
+        };
+      });
+      check('U40 Spotify-Regeln: kein weichgezeichnetes Cover, Ecken 8 px, keine Animation, Kachel-Aktionen unter dem Cover, Spotify-Icon, Explicit-Hinweis',
+        !/url\(/.test(r40.bgImage) && r40.bgFilter === 'none' && !/url\(/.test(r40.fsImage) && r40.fsFilter === 'none' && r40.radius === '8px' && r40.artAnim === 'none'
+          && r40.linkBelowCover && r40.logo && r40.explicitNow && r40.explicitRow,
+        JSON.stringify(r40));
+    }
+
+    // U39 Konto-Dialog (v2.0.0): Fokus springt hinein und bleibt drin; „Trennen und alles löschen“ löscht auf dem
+    //     Server (DELETE /api/user-data) und im Browser, meldet ab
+    {
+      let deleted = 0;
+      await page.route(`${SYNC}/api/user-data`, route => { if (route.request().method() === 'DELETE') deleted++; return fulfill(route, 200, { success: true }); });
+      page.on('dialog', d => d.accept().catch(() => {}));
+      await page.click('#logout-btn');
+      await page.waitForTimeout(200);
+      const focus = [];
+      for (let i = 0; i < 8; i++) { focus.push(await page.evaluate(() => !!document.activeElement?.closest('#modal-account'))); await page.keyboard.press('Tab'); }
+      await page.evaluate(() => localStorage.setItem('as_test_marker', '1'));
+      const msgs = [];
+      page.on('dialog', d => msgs.push(d.message()));
+      const nav = page.waitForNavigation({ timeout: 8000 }).catch(() => null);
+      await page.click('#account-disconnect');
+      await nav;
+      await page.waitForTimeout(500);
+      // Das Testgerüst meldet beim Neuladen wieder an — die Markierung zeigt, ob vorher alles gelöscht wurde
+      const after = await page.evaluate(() => ({ marker: localStorage.getItem('as_test_marker') }));
+      check('U39 Konto: Fokus bleibt im Dialog, Trennen löscht Server- und Browserdaten, meldet ab und nennt spotify.com/account/apps',
+        focus.every(Boolean) && deleted === 1 && after.marker === null && msgs.length === 2 && /spotify\.com\/account\/apps/.test(msgs[1]),
+        `Fokus im Dialog ${focus.map(f => f ? '✓' : '✗').join('')}, DELETE ${deleted}×, Markierung danach ${after.marker}, Meldungen ${JSON.stringify(msgs)}`);
+    }
     await context.close();
   }
 

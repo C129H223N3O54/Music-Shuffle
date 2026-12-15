@@ -42,7 +42,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const { createGrantStore } = require('./spotify-grant');
-const { createPlaylistJobs } = require('./playlist-job');
+const { createPlaylistJobs, createPlaylistMemory, createPlaylistSchedule, createRemotePlays } = require('./playlist-job');
 
 const PORT = process.env.PORT || 3001;
 const DATA_DIR        = process.env.DATA_DIR        || '/data';
@@ -55,6 +55,10 @@ const HISTORY_FILE    = process.env.HISTORY_FILE    || path.join(DATA_DIR, 'trac
 const CONFIG_FILE     = process.env.CONFIG_FILE     || path.join(DATA_DIR, 'config.js');
 const GRANT_FILE      = process.env.GRANT_FILE      || path.join(DATA_DIR, 'spotify-grant.json');
 const JOB_FILE        = process.env.JOB_FILE        || path.join(DATA_DIR, 'playlist-job.json');
+const MEMORY_FILE     = process.env.MEMORY_FILE     || path.join(DATA_DIR, 'playlist-memory.json');
+const SCHEDULE_FILE   = process.env.SCHEDULE_FILE   || path.join(DATA_DIR, 'playlist-schedule.json');
+const REMOTE_FILE     = process.env.REMOTE_FILE     || path.join(DATA_DIR, 'remote-plays.json');
+const TEST_HOOKS      = process.env.TEST_HOOKS === '1'; // nur Tests: Zeitplan/Abfrage sofort auslösen
 
 // Web-App (optional): Ordner mit index.html, js/, icons/ … — im Container /app/web
 const WEB_DIR  = process.env.WEB_DIR ? path.resolve(process.env.WEB_DIR) : null;
@@ -84,9 +88,9 @@ const JOB_MIN_INTERVAL  = Number(process.env.JOB_MIN_INTERVAL_MS) >= 0 && proces
 const AUTH_TTL = Number(process.env.AUTH_TTL_MS) > 0 ? Number(process.env.AUTH_TTL_MS) : 10 * 60000;
 const AUTH_ENABLED    = ALLOWED_USERS.length > 0;
 
-// Album- und Songlisten bleiben, bis die App sie erfolgreich neu geladen hat (v1.11.0; sie fragt nach
-// 7 bzw. 30 Tagen neu). Nur nie mehr Erneuertes fällt nach einem Jahr raus — wie im Client (CACHE_KEEP).
-const CACHE_KEEP    = 365 * 24 * 60 * 60 * 1000;
+// Album- und Songlisten höchstens 30 Tage (Spotify Developer Terms IV.3, v2.0.0: Inhalte nicht dauerhaft
+// speichern). Die App fragt nach 7 bzw. 21 Tagen neu; scheitert das, gilt der alte Stand bis Tag 30.
+const CACHE_KEEP    = 30 * 24 * 60 * 60 * 1000;
 const GZIP_MIN      = 16 * 1024;             // größere JSON-Antworten (v.a. /api/tracks) komprimiert senden
 const MAX_BODY      = 20 * 1024 * 1024;      // 20 MB
 const CACHE_FLUSH_MS = 2000;                 // Cache-Schreibvorgänge bündeln
@@ -139,7 +143,7 @@ function slimTrack(t) {
   if (!t || typeof t !== 'object') return t;
   return {
     id: t.id, name: t.name, uri: t.uri, duration_ms: t.duration_ms,
-    track_number: t.track_number, disc_number: t.disc_number,
+    track_number: t.track_number, disc_number: t.disc_number, explicit: t.explicit === true,
     artists: (t.artists || []).map(a => ({ id: a?.id, name: a?.name })),
     albumArt: t.albumArt || '',
     album: t.album ? { id: t.album.id, name: t.album.name, release_date: t.album.release_date,
@@ -196,8 +200,13 @@ const trackCache = createCacheStore(TRACKS_FILE, 'tracks', slimTrack, CACHE_KEEP
 
 // ── PLAYLIST FÜR UNTERWEGS AUF DEM SERVER (v1.9.0) ───────
 const grant = createGrantStore({ file: GRANT_FILE, tokenUrl: SPOTIFY_TOKEN_URL, meUrl: SPOTIFY_ME_URL, allowedUsers: ALLOWED_USERS });
+// Song-Gedächtnis der Playlist für unterwegs (v1.12.0): Songs früherer Playlists pro Liste
+const memory = createPlaylistMemory(MEMORY_FILE);
+// Weitere Nutzerdaten, die „Spotify trennen" mitlöschen muss (v2.0.0, ergänzt von späteren Funktionen)
+const userExtraFiles = [];
+function clearUserExtras() { for (const f of userExtraFiles) { try { fs.rmSync(f, { force: true }); } catch {} } }
 const jobs = createPlaylistJobs({
-  file: JOB_FILE, webDir: WEB_DIR || path.join(__dirname, '..'), grant, albumCache, trackCache,
+  file: JOB_FILE, webDir: WEB_DIR || path.join(__dirname, '..'), grant, albumCache, trackCache, memory,
   apiBase: SPOTIFY_API_URL, minIntervalMs: JOB_MIN_INTERVAL,
   // Neue Playlist gleich in lists.json vermerken (mit Nummer im Namen, v1.11.0) — alle Geräte bekommen sie beim nächsten Sync
   setListPlaylistId(listId, playlistId, { playlistNo = null, playlistSeq = null } = {}) {
@@ -211,6 +220,24 @@ const jobs = createPlaylistJobs({
   },
 });
 
+// Wochenmix (v2.0.0): Job-Eingabe aus den Daten des Servers — aktuelle Liste, Blacklist, Song-Sperre
+const schedule = createPlaylistSchedule({
+  file: SCHEDULE_FILE, jobs,
+  buildInput(s) {
+    const l = (loadData().lists || []).find(x => x && x.id === s.listId);
+    if (!l) throw new Error('Liste gibt es nicht mehr');
+    const bl = s.blacklistEnabled ? (loadBlacklist().blacklist || []).map(b => (typeof b === 'string' ? b : b?.id)).filter(Boolean) : [];
+    const lock = l.filters?.noRepeat !== false ? (loadHistory().history || {}) : {};
+    let releasedAfter = null;
+    if (s.recent) { const d = new Date(); d.setMonth(d.getMonth() - s.recent); releasedAfter = d.toISOString().slice(0, 10); }
+    const mode = l.playlistId ? { update: 'replace', extend: 'append', roll: 'roll' }[s.mode] : 'replace'; // noch keine Playlist → erst anlegen
+    return { list: l, mode, size: mode === 'roll' ? s.size : Math.max(s.size, 100), releasedAfter,
+             settings: s.settings, lock, blacklist: bl, lang: s.lang, market: s.market, cover: s.cover };
+  },
+});
+// Unterwegs gehört (v2.0.0): zuletzt gehörte Songs aus den Playlists für unterwegs
+const remotePlays = createRemotePlays({ file: REMOTE_FILE, grant, memory, apiBase: SPOTIFY_API_URL });
+
 // ── HTTP HELPERS ──────────────────────────────────────────
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -221,7 +248,7 @@ const SECURITY_HEADERS = {
 
 function corsHeaders(req) {
   const h = {
-    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Max-Age': '600',
   };
@@ -380,8 +407,8 @@ function serveStatic(req, res, pathname) {
 
 // ── SERVER ────────────────────────────────────────────────
 const server = http.createServer(async (req, res) => {
-  let pathname;
-  try { pathname = new URL(req.url, 'http://localhost').pathname; }
+  let pathname, query;
+  try { ({ pathname, searchParams: query } = new URL(req.url, 'http://localhost')); }
   catch { res.writeHead(400, SECURITY_HEADERS); res.end(); return; } // kaputte URL darf den Server nicht abschießen
 
   // ── Web-App (alles außer /api/) ─────────────────────────
@@ -524,6 +551,63 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'DELETE') return sendJSON(req, res, 200, jobs.cancel());
     }
 
+    // ── Spotify trennen: alle Nutzerdaten löschen (Spotify Developer Terms V.8 / Policy, v2.0.0).
+    //    Listen, Statistik, Blacklist, Verlauf, Song-Gedächtnis, Zeitpläne, Job, Server-Zugang.
+    //    Album-/Songlisten-Cache sind keine Nutzerdaten (verfallen ohnehin nach 30 Tagen).
+    if (pathname === '/api/user-data' && req.method === 'DELETE') {
+      jobs.clear();
+      grant.remove();
+      memory.resetAll();
+      schedule.clear();
+      remotePlays.clear();
+      clearUserExtras();
+      const ok = saveData({ lists: [] }) && saveStats({ plays: [], shuffles: 0 }) && saveBlacklist({ blacklist: [] }) && saveHistory({ history: {} });
+      console.warn(`[Sync] Spotify getrennt — alle Nutzerdaten gelöscht (${auth.user || 'ohne Anmeldung'})`);
+      return sendJSON(req, res, ok ? 200 : 500, ok ? { success: true } : { error: 'Löschen fehlgeschlagen' });
+    }
+
+    // ── Wochenmix (v2.0.0): GET → { schedules }, PUT { listId, weekday, hour, tz, mode, size, recent, … }, DELETE ?listId=
+    if (pathname === '/api/playlist-schedule') {
+      if (req.method === 'GET') return sendJSON(req, res, 200, { schedules: schedule.list() });
+      if (req.method === 'PUT') {
+        const b = await readBody(req);
+        try { return sendJSON(req, res, 200, { schedule: schedule.put(b, auth.user || null) }); }
+        catch (err) { return sendJSON(req, res, 400, { error: err.message }); }
+      }
+      if (req.method === 'DELETE') { schedule.remove(query.get('listId') || ''); return sendJSON(req, res, 200, { success: true }); }
+    }
+
+    // ── Unterwegs gehört (v2.0.0): GET → { plays }, DELETE ?until=<ts> → bis dahin übernommen
+    if (pathname === '/api/remote-plays') {
+      if (req.method === 'GET') return sendJSON(req, res, 200, { plays: remotePlays.list() });
+      if (req.method === 'DELETE') { remotePlays.ack(Number(query.get('until')) || 0); return sendJSON(req, res, 200, { success: true }); }
+    }
+
+    // nur Tests: Zeitplan-Takt / Abfrage sofort auslösen
+    if (TEST_HOOKS && pathname === '/api/_test/tick' && req.method === 'POST') { schedule.tick(Number(query.get('now')) || Date.now()); return sendJSON(req, res, 200, jobs.status()); }
+    if (TEST_HOOKS && pathname === '/api/_test/poll' && req.method === 'POST') return sendJSON(req, res, 200, { added: await remotePlays.poll() });
+
+    // ── Song-Gedächtnis der Playlist für unterwegs (v1.12.0)
+    //    GET ?listId=…[&playlistId=…] → { songs, ids, playlistIds }; POST { listId, playlistId, tracks, ids, append }
+    //    (Playlist im Browser erzeugt); DELETE ?listId=… → „Gedächtnis zurücksetzen"
+    if (pathname === '/api/playlist-memory') {
+      const listId = query.get('listId') || '';
+      if (req.method === 'GET') {
+        if (!listId || listId.length > 64) return sendJSON(req, res, 400, { error: 'listId fehlt' });
+        return sendJSON(req, res, 200, { listId, ...memory.get(listId, query.get('playlistId')) });
+      }
+      if (req.method === 'POST') {
+        const b = await readBody(req);
+        const ok = memory.record(b.listId, b.playlistId, { tracks: b.tracks, all: b.ids }, { append: b.append === true });
+        return sendJSON(req, res, ok ? 200 : 400, ok ? { success: true, songs: memory.get(b.listId).songs } : { error: 'listId fehlt' });
+      }
+      if (req.method === 'DELETE') {
+        if (!listId || listId.length > 64) return sendJSON(req, res, 400, { error: 'listId fehlt' });
+        memory.reset(listId);
+        return sendJSON(req, res, 200, { success: true, songs: 0 });
+      }
+    }
+
     // ── Blacklist
     if (pathname === '/api/blacklist') {
       if (req.method === 'GET') return sendJSON(req, res, 200, loadBlacklist());
@@ -552,6 +636,7 @@ server.listen(PORT, '0.0.0.0', () => {
   const g = grant.status();
   console.log(g.connected ? `[Sync] Server-Zugang zu Spotify: verbunden (${g.user})` : '[Sync] Server-Zugang zu Spotify: nicht verbunden (Playlist für unterwegs läuft dann im Browser)');
   jobs.resume(); // angefangene Playlist nach Neustart/Update fortsetzen
+  if (!TEST_HOOKS) { schedule.start(); remotePlays.start(); } // Wochenmix + Unterwegs gehört (v2.0.0)
 });
 
 // Letzte Sicherung: ein unerwarteter Fehler in einem Request beendet nicht den ganzen Server
@@ -559,7 +644,7 @@ process.on('unhandledRejection', err => console.error('[Sync] Unerwarteter Fehle
 
 function shutdown() {
   console.log('[Sync] Stopping...');
-  jobs.stop();
+  jobs.stop(); schedule.stop(); remotePlays.stop();
   albumCache.flush();
   trackCache.flush();
   server.close(() => process.exit(0));

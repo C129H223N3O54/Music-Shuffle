@@ -2,7 +2,7 @@
 
 > Shuffle through your favorite Spotify artists and genres — no algorithm, just your picks.
 
-[![Version](https://img.shields.io/badge/version-1.11.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.0.0-blue.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Vanilla JS](https://img.shields.io/badge/Built%20with-Vanilla%20JS-yellow)
 ![Spotify API](https://img.shields.io/badge/Spotify-Web%20API%20%2B%20SDK-1DB954)
@@ -312,6 +312,20 @@ Extended Quota (required to unlock restricted APIs) now requires 250,000 monthly
 - **Sync server login (v1.6.0)** — set `ALLOWED_USERS` to your Spotify user ID; the app sends its Spotify access token and the server checks it against Spotify. No extra password, nothing secret in `config.js`
 - **Content Security Policy** — only own scripts and the Spotify SDK may run; injected inline scripts are blocked
 - All list data (sync, import, storage) is validated; image URLs and IDs are escaped before rendering
+
+---
+
+## 📜 Spotify Developer Terms — read before you host it
+
+Music Shuffle is **not affiliated with, endorsed or sponsored by Spotify**. Spotify is a trademark of Spotify AB.
+
+Music Shuffle is meant to be **self-hosted**: whoever runs an instance is the developer in Spotify's sense — with their own Client ID from their own Spotify developer account — and is responsible for following the [Spotify Developer Terms](https://developer.spotify.com/personal/documentation/terms), the [Developer Policy](https://developer.spotify.com/personal/documentation/policy) and the [Design Guidelines](https://developer.spotify.com/personal/documentation/design).
+
+- **Personal, non-commercial use only.** No selling, no paywall, no business use. A "Personal" app may serve at most 5 users.
+- **Spotify Premium** is required to play music (Web Playback SDK).
+- **Share your instance with others?** Then you need your own privacy policy (shown before login) and end-user terms as required by the Developer Terms (section V). The app only ships what a private, single-user instance needs.
+- **What the code already does for you (v2.0.0):** Spotify content is attributed with the Spotify icon and linked back to Spotify (title, artist, album, cover, tiles, lists); cover art is shown unaltered (no blur, overlays, cropping or animation; 4/8 px corners); explicit tracks are marked; cached album and song lists are refreshed after 7 / 21 days and deleted after 30 days at the latest; **Account → Disconnect Spotify and delete data** deletes everything on the server and in the browser — remove the app's access at [spotify.com/account/apps](https://www.spotify.com/account/apps/) as well.
+- Spotify's own rate limits and quotas apply per developer account (all your Client IDs share them).
 
 ---
 
