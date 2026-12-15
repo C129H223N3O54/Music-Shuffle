@@ -30,14 +30,16 @@ Alles, was die Installation ausmacht, liegt in `/volume1/docker/music-shuffle/da
 | `stats.json` | Statistik (gespielte Titel, Shuffles) |
 | `blacklist.json` | Blacklist |
 | `track-history.json` | Gesperrte Titel pro Künstler („Keine Track-Wiederholungen“) |
-| `cache.json`, `tracks.json` | Album-Listen (nach 7 Tagen aufgefrischt) und Songlisten der Alben (nach 30 Tagen) — bleiben, bis sie erfolgreich neu geladen sind (max. 1 Jahr). Cache, darf gelöscht werden — dann muss die App aber alles neu bei Spotify holen (Kontingent!) |
+| `cache.json`, `tracks.json` | Album-Listen (nach 7 Tagen aufgefrischt) und Songlisten der Alben (nach 21 Tagen) — höchstens 30 Tage gespeichert (Spotify Developer Terms). Cache, darf gelöscht werden — dann muss die App aber alles neu bei Spotify holen (Kontingent!) |
+| `playlist-schedule.json` | Wochenmix pro Liste (Wochentag, Uhrzeit, Option) — v2.0.0 |
+| `remote-plays.json` | Unterwegs gehörte Songs aus den Playlists für unterwegs, bis die App sie übernimmt — v2.0.0 |
 | `config.js` | Konfiguration der App: Spotify Client ID, Redirect-URI, Sync-Adresse |
 | `.env` | `ALLOWED_USERS`, `ALLOWED_ORIGINS` (wer den Sync-Server nutzen darf) |
-| `spotify-grant.json` | Seit v1.9.0, nur nach „Server verbinden“: eigener Spotify-Zugang des Servers (Refresh-Token, nur Playlist-Rechte), Rechte `600`. **Vertraulich** — nicht weitergeben; Löschen = Server getrennt |
+| `spotify-grant.json` | Seit v1.9.0, nur nach „Server verbinden“: eigener Spotify-Zugang des Servers (Refresh-Token; Playlists, seit v2.0.0 auch Cover und „Zuletzt gehört“), Rechte `600`. **Vertraulich** — nicht weitergeben; Löschen = Server getrennt |
 | `playlist-job.json` | Seit v1.9.0: Stand der laufenden/letzten „Playlist für unterwegs“ (inkl. Zwischenstand für die Fortsetzung nach einem Neustart), darf gelöscht werden |
 | `playlist-memory.json` | Seit v1.12.0: Song-Gedächtnis der „Playlist für unterwegs“ — welche Songs pro Liste schon in einer Playlist waren (kommen nicht wieder) und was in jeder Playlist steckt (fürs Erweitern). Löschen = Gedächtnis aller Listen zurücksetzen (einzeln geht es im Dialog) |
 
-Die Login-Tokens der App liegen nur im Browser. Für die **Playlist für unterwegs auf der NAS** hat der Server seit v1.9.0 einen eigenen Zugang: In der App einmal „Server verbinden“ (Spotify fragt nach der Freigabe für Playlists). Spotify verlangt alle 6 Monate eine neue Freigabe — die App sagt Bescheid. Trennen: Datei `data/spotify-grant.json` löschen, oder in Spotify unter *Konto → Apps* den Zugriff entziehen.
+Die Login-Tokens der App liegen nur im Browser. Für die **Playlist für unterwegs auf der NAS** hat der Server seit v1.9.0 einen eigenen Zugang: In der App einmal „Server verbinden“ (Spotify fragt nach der Freigabe für Playlists). Spotify verlangt alle 6 Monate eine neue Freigabe — die App sagt Bescheid. **Ab v2.0.0 einmal „Server neu verbinden“** (Hinweis im Playlist-Dialog): Für eigenes Cover und „Unterwegs gehört“ braucht der Server die Rechte `ugc-image-upload` und `user-read-recently-played`. „Spotify trennen“ im Konto-Dialog löscht alle Daten auf dem Server. Trennen: Datei `data/spotify-grant.json` löschen, oder in Spotify unter *Konto → Apps* den Zugriff entziehen.
 
 ---
 

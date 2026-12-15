@@ -7,16 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.12.0] — 2026-12-15 — Song Memory & Extend
+## [2.0.0] — 2026-12-15 — Playlist to Go 2.0 & Spotify Rules
+
+Includes the never-released 1.12.0 (song memory, extend).
 
 ### Added
-- **Song memory for "Playlist to go"** — per list, the server remembers every song that was in one of the list's playlists (`data/playlist-memory.json`). The next playlist — update, create new or extend — only brings songs that weren't in any of them, other versions of the same song included. An artist without new songs drops out and the playlist is filled with the others; if the whole list has nothing new left, the playlist gets shorter ("Reset memory" lets the earlier songs back in).
-- **"Extend existing"** — third option next to "Update existing" and "Create new": appends 250 new songs to the linked playlist (`POST …/items`, never a song that is already in it). Only the name is refreshed, the description stays.
-- **Memory in the dialog** — "Remembered: 500 songs from earlier playlists of this list"; "Reset memory" (asks once more) clears it for this list.
-- API `GET/POST/DELETE /api/playlist-memory`; the server job reads and writes the memory itself, the browser mode via the API. Without a sync server there is no memory.
+- **Song memory for "Playlist to go"** — per list, the server remembers every song that was in one of the list's playlists (`data/playlist-memory.json`). The next playlist only brings songs that weren't in any of them, other versions of the same song included. An artist without new songs drops out and the playlist is filled with the others. The dialog shows the count; "Reset memory" (asks once more) clears it. API `GET/POST/DELETE /api/playlist-memory`.
+- **"Extend existing"** — appends new songs to the linked playlist (`POST …/items`, never a song already in it).
+- **"Refresh rolling"** (server only) — swaps 25/50/100 songs: first those played on the go, then the oldest; the rest keeps its order, the playlist keeps its size. The server stores the playlist order in the memory; playlists from before 2.0.0 are extended once instead.
+- **Weekly mix** — `PUT/GET/DELETE /api/playlist-schedule` (`data/playlist-schedule.json`): weekday, hour and time zone per list; the server starts the job itself with the option chosen (update/extend/rolling), size, filters and settings stored with it. A finished weekly mix is reported once as a toast.
+- **Played on the go** — with the new scope `user-read-recently-played` the server polls `/me/player/recently-played` every 30 min and keeps plays whose context is a playlist to go (`data/remote-plays.json`). The app imports them into stats and song lock on open and acknowledges them (`GET/DELETE /api/remote-plays`). Those songs are the first to go when refreshing rolling.
+- **Size 100/250/500** and **"Only new"** (albums of the last 3/6/12 months, `releasedAfter`; genres are skipped then).
+- **Estimate of new songs left** in the dialog (`SpotifyAPI.estimateNewSongs`, from the cache; uncached albums by track count, marked "approx.").
+- **Custom cover** — Canvas JPEG in Sideforge style (no Spotify elements), uploaded once per playlist with the new scope `ugc-image-upload`.
+- **Account dialog** — "Log out" and "Disconnect Spotify": `DELETE /api/user-data` deletes lists, stats, blacklist, history, memory, schedule, plays, job and the server grant; browser storage is cleared; link to spotify.com/account/apps.
+- Missing server scopes are reported (`missingScopes` in `/api/spotify/grant`); the dialog offers "Reconnect server".
+
+### Changed
+- **Spotify Developer Terms / Design Guidelines**:
+  - Spotify content is cached for at most 30 days (`CACHE_KEEP`, client and server): album lists refreshed after 7 days, song lists after 21; a failed refresh keeps the old entry as reserve until 30 days.
+  - Covers are no longer blurred, cropped or overlaid: background is a gradient from the cover colour, album tile actions sit below the cover, corners 4/8 px.
+  - Attribution with the official Spotify icon (monochrome, `icons/brand/spotify-icon.svg`), "Listen on Spotify".
+  - Explicit badge on tracks.
+  - README section for people who host their own instance (own Developer app, 5-user limit, privacy policy if others use it).
+- **Accessibility**: dialogs get `role=dialog`/`aria-modal`, focus moves in, is trapped and returns; icon buttons get labels; `prefers-reduced-motion`; visible focus ring.
+- CORS allows `PUT`.
+
+### Upgrade
+- Open the playlist dialog once and click **"Reconnect server"** — the server needs the new scopes for the cover and "played on the go". Everything else works without it.
+- New files in `data/`: `playlist-memory.json`, `playlist-schedule.json`, `remote-plays.json`. Cache entries older than 30 days are dropped on the first start.
 
 ### Tests
-- `L28` exclusion also hits other versions of a song; all excluded → nothing (song lock reset doesn't bring them back). `J11` second run without repeats, extend appends only new songs (POST, no PUT), exhausted artists drop out, memory reset. `U37` dialog: three options, memory line, reset only on the second click, "Extend" sends `mode: append`. `U38` extend in the browser appends instead of overwriting.
+- `L24` 30-day cache, `L28` exclusion incl. versions, `L29` estimate. `J11` memory/extend, `J12` user data delete, `J13` only new, `J14` cover + played on the go + rolling, `J15` weekly mix. `U37`/`U38` memory/extend, `U39` account dialog, `U40` compliance styling, `U41` rolling/weekly mix/scopes/cover, `U42` import plays on the go.
 
 ---
 
