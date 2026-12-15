@@ -7,6 +7,15 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '2.0.1',
+    date: '2026-12-15',
+    label: { de: 'Umbenannte Playlist bleibt', en: 'Renamed Playlist Stays' },
+    changed: {
+      de: ['Playlist für unterwegs in Spotify umbenannt (Name beginnt nicht mehr mit „Music Shuffle – “)? Dann gehört sie dir: Music Shuffle fasst sie nicht mehr an — weder Songs noch Name — und legt beim nächsten Mal eine neue an. Gilt auch für Erweitern, Rollierend und den Wochenmix'],
+      en: ['Renamed the playlist to go in Spotify (name no longer starts with "Music Shuffle – ")? Then it is yours: Music Shuffle no longer touches it — neither songs nor name — and creates a new one next time. Also applies to extend, rolling and the weekly mix'],
+    },
+  },
+  {
     version: '2.0.0',
     date: '2026-12-15',
     label: { de: 'Playlist für unterwegs 2.0 & Spotify-Regeln', en: 'Playlist to Go 2.0 & Spotify Rules' },

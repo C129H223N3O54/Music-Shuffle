@@ -864,6 +864,12 @@ const SpotifyAPI = (() => {
     }
   }
 
+  // Name der Playlist (v2.0.1): null, wenn es sie nicht mehr gibt (404)
+  async function getPlaylistName(id) {
+    try { const d = await _fetch(`/playlists/${_sid(id)}?${new URLSearchParams({ fields: 'name' })}`); return typeof d?.name === 'string' ? d.name : null; }
+    catch (err) { if (err.status === 404) return null; throw err; }
+  }
+
   async function updatePlaylistDetails(id, { name, description }) {
     await _fetch(`/playlists/${_sid(id)}`, { method: 'PUT', body: JSON.stringify({ name, description }) });
   }
@@ -923,7 +929,7 @@ const SpotifyAPI = (() => {
     getDevices, playTrack, setVolume, seek, transferPlayback, setRepeat,
     getRandomTrack, getArtistAlbumsFull, getRandomTrackFromAlbum,
     getAlbumTracks, getArtistTrackStatus, createPlaylist,
-    replacePlaylistItems, appendPlaylistItems, updatePlaylistDetails, savePlaylistToLibrary, uploadPlaylistCover,
+    replacePlaylistItems, appendPlaylistItems, getPlaylistName, updatePlaylistDetails, savePlaylistToLibrary, uploadPlaylistCover,
     startServerGrant, takeServerGrantCallback,
     getRandomTrackByGenre, getAvailableGenres,
     setServerCacheUrl, loadServerCache, loadServerTrackCache, syncFetch,

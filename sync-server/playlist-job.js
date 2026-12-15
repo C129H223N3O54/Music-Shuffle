@@ -277,7 +277,8 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
         return buildListPlaylistTracks(list, { size, signal, onProgress, onCheckpoint, patient: true,
           resume: resumeJson ? JSON.parse(resumeJson) : null, exclude: o.exclude || null, releasedAfter: o.releasedAfter || null });
       };
-      this.__save = (list, uris, append) => saveListPlaylist(list, uris, { append });
+      this.__save = (list, uris, append) => saveListPlaylist(list, uris, { append, renameChecked: true });
+      this.__renamed = list => linkedPlaylistRenamed(list);
       this.__api = SpotifyAPI;
       // Neue Playlist sofort im Job vermerken (saveListPlaylist ruft LS.save() direkt nach
       // dem Anlegen) — sonst würde ein Neustart während des Befüllens eine zweite anlegen
@@ -339,6 +340,19 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
 
       await sb.__api.loadServerCache();
       await sb.__api.loadServerTrackCache();
+
+      // In Spotify umbenannt (v2.0.1, auch beim Wochenmix): Playlist bleibt unverändert, neue anlegen
+      if (list.playlistId && !j.checkpoint) {
+        const renamed = await sb.__renamed(list);
+        if (renamed) {
+          log.log(`[Job] Playlist ${list.playlistId} in Spotify umbenannt („${renamed}") — bleibt unverändert, lege neue an`);
+          delete list.playlistId; delete j.input.list.playlistId;
+          j.playlistId = null; j.renamedFrom = renamed.slice(0, 200);
+          if (j.mode === 'roll') j.size = Math.max(j.size, 250); // neue Playlist: voll befüllen statt 25–100 tauschen
+          j.mode = 'replace';
+          persistNow();
+        }
+      }
 
       // Song-Gedächtnis: Songs aus früheren Playlists der Liste (+ beim Erweitern alles, was schon
       // in dieser Playlist steht) kommen nicht wieder (v1.12.0)
