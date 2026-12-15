@@ -70,6 +70,7 @@ const TRACKS = {
 const ALL_TRACKS = Object.values(TRACKS).flat();
 const albumOf = id => Object.keys(TRACKS).find(a => TRACKS[a].some(t => t.id === id));
 let PL_GONE = false;
+let PL_RENAMED = null; // U43: verknüpfte Playlist in Spotify umbenannt
 let QUOTA = false; // U33: Spotify meldet „Kontingent aufgebraucht“ für Album-Anfragen
 let SAVE_DELAY = 0; // U27: Speichern verzögern, damit der Durchlauf minimiert werden kann
 
@@ -120,7 +121,8 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     if (SAVE_DELAY && req.method() === 'PUT' && /^\/playlists\/\w+\/items$/.test(p)) await new Promise(r => setTimeout(r, SAVE_DELAY));
     // PL_GONE: verknüpfte Playlist gibt es nicht mehr (U24) → 404, neue bekommt PL2
     if (PL_GONE && p.startsWith('/playlists/PL1')) return json({ error: { status: 404, message: 'Not found' } }, 404);
-    if (p === '/me/playlists' && req.method() === 'POST') return json({ id: PL_GONE ? 'PL2' : 'PL1' }, 201);
+    if (PL_RENAMED && req.method() === 'GET' && /^\/playlists\/\w+$/.test(p)) return json({ name: PL_RENAMED });
+    if (p === '/me/playlists' && req.method() === 'POST') return json({ id: PL_GONE ? 'PL2' : PL_RENAMED ? 'PL9' : 'PL1' }, 201);
     if (p === '/playlists/PL1/items' && req.method() === 'POST') return json({ snapshot_id: 's' }, 201);
     if (p === '/me/player/play') {
       // Gerät, das Spotify nicht (mehr) kennt → 404 wie im echten Leben
@@ -384,6 +386,28 @@ async function setupPage(context, { preloadAuth = true } = {}) {
       check('U38 Erweitern im Browser: POST an die verknüpfte Playlist, kein PUT der Songs, Beschreibung bleibt',
         res.appended === true && res.created === false && /^POST \/playlists\/\w+\/items \| PUT \/playlists\/\w+ \| PUT \/me\/library/.test(c6.join(' | ')) && det && !('description' in JSON.parse(det.body)),
         `${c6.join(' | ')}, Ergebnis ${JSON.stringify(res)}, Details ${det?.body}`);
+    }
+
+    // U43 In Spotify umbenannt (v2.0.1): Dialog sagt es, löst die Verknüpfung, legt eine neue an; die alte bekommt keinen Schreibzugriff
+    {
+      const oldId = await page.evaluate(() => getActiveList().playlistId);
+      PL_RENAMED = 'Meine Lieblinge';
+      const r7 = requests.length;
+      await page.click('#list-options-btn');
+      await page.click('#list-playlist-btn');
+      await page.waitForFunction(() => !document.getElementById('lp-renamed').classList.contains('hidden'), null, { timeout: 5000 }).catch(() => {});
+      const intro = await page.evaluate(() => ({ hint: document.getElementById('lp-renamed').textContent, choice: !document.getElementById('lp-choice').classList.contains('hidden'),
+        btn: document.getElementById('lp-start').textContent, id: getActiveList().playlistId || null }));
+      await page.click('#lp-start');
+      await page.waitForSelector('#lp-open:not(.hidden), .lp-status.lp-error', { timeout: 15000 });
+      const newId = await page.evaluate(() => getActiveList().playlistId);
+      await page.click('#lp-cancel');
+      const c7 = spotifyCalls(r7);
+      const touchedOld = c7.some(c => c.includes(`/playlists/${oldId}`));
+      PL_RENAMED = null;
+      check('U43 Umbenannt: Hinweis im Dialog, Verknüpfung gelöst, neue Playlist angelegt, alte nicht angefasst',
+        /Meine Lieblinge.*umbenannt/.test(intro.hint) && !intro.choice && intro.btn === 'Erstellen' && intro.id === null && newId === 'PL9' && !touchedOld && c7[0] === 'POST /me/playlists',
+        `Hinweis „${intro.hint}", Auswahl ${intro.choice}, Button „${intro.btn}", Verknüpfung ${intro.id} → ${newId}, Aufrufe ${c7.join(' | ')}`);
     }
 
     // U27 Im Hintergrund: Dialog weg, Chip zeigt Fortschritt, App bedienbar, Chip öffnet den Dialog wieder

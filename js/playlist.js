@@ -171,6 +171,18 @@ function _restorePlaylistState(s) {
 // Name der Playlist einer Liste. Weitere Playlists derselben Liste („Neue erstellen") werden
 // hochgezählt: „Music Shuffle – Metal", „… (2)", „… (3)". Die Nummer bleibt beim Aktualisieren.
 function listPlaylistName(list) { return `Music Shuffle – ${list.name}${list.playlistNo > 1 ? ` (${list.playlistNo})` : ''}`; }
+// In Spotify umbenannt (v2.0.1)? Dann gehört die Playlist dem Nutzer: Music Shuffle fasst sie nicht
+// mehr an und legt eine neue an. Erkennung: Der Name beginnt nicht mehr mit „Music Shuffle – ".
+// Gibt den neuen Namen zurück, sonst null (auch wenn Spotify nicht antwortet — dann wie bisher).
+const OWN_PLAYLIST_PREFIX = 'Music Shuffle – ';
+async function linkedPlaylistRenamed(list) {
+  if (!list?.playlistId) return null;
+  try {
+    const n = await SpotifyAPI.getPlaylistName(list.playlistId);
+    return typeof n === 'string' && !n.startsWith(OWN_PLAYLIST_PREFIX) ? n : null;
+  } catch (err) { console.warn('[Playlist] Name nicht lesbar:', err.message); return null; }
+}
+
 // Nächste freie Nummer für „Neue erstellen" (die erste Playlist zählt als 1)
 function nextListPlaylistNo(list) { return Math.max(list.playlistSeq || 1, list.playlistNo || 1) + 1; }
 
@@ -179,7 +191,13 @@ function nextListPlaylistNo(list) { return Math.max(list.playlistSeq || 1, list.
 // forceNew (v1.11.0): neue Playlist anlegen, obwohl eine verknüpft ist — die bisherige bleibt
 // unverändert in Spotify, die Liste zeigt danach auf die neue (künftige Aktualisierungen gehen dorthin).
 // append (v1.12.0, „Bestehende erweitern"): Songs an die verknüpfte Playlist anhängen.
-async function saveListPlaylist(list, uris, { forceNew = false, append = false } = {}) {
+async function saveListPlaylist(list, uris, { forceNew = false, append = false, renameChecked = false } = {}) {
+  let renamed = null;
+  if (list.playlistId && !forceNew && !renameChecked && (renamed = await linkedPlaylistRenamed(list))) {
+    console.warn(`[Playlist] Verknüpfte Playlist in Spotify umbenannt („${renamed}") — bleibt unverändert, lege neue an`);
+    delete list.playlistId;
+    append = false;
+  }
   // Nummer erst nach dem Anlegen in die Liste schreiben — schlägt es fehl, bleibt alles beim Alten
   const no = forceNew && list.playlistId ? nextListPlaylistNo(list) : null;
   const name = listPlaylistName(no ? { ...list, playlistNo: no } : list);
@@ -209,7 +227,7 @@ async function saveListPlaylist(list, uris, { forceNew = false, append = false }
   if (no) list.playlistNo = list.playlistSeq = no;
   LS.save();
   await SpotifyAPI.replacePlaylistItems(pl.id, uris);
-  return { id: pl.id, name, created: true };
+  return { id: pl.id, name, created: true, renamedFrom: renamed };
 }
 
 // ── DIALOG + HINTERGRUND-CHIP ────────────────────────────────────────────────
@@ -327,6 +345,8 @@ function openListPlaylistDialog(opts) {
   _lpRenderTarget();
   _lpShow('intro');
   _lpSetModal(true);
+  _lpEl('lp-renamed').classList.add('hidden');
+  if (list.playlistId) _lpCheckRenamed(list);
   if (Sync.url) {
     // Song-Gedächtnis der Liste: wie viele Songs aus früheren Playlists nicht wiederkommen
     _lpApi('GET', `/api/playlist-memory?${new URLSearchParams({ listId: list.id })}`, undefined, 5000).then(r => {
@@ -347,6 +367,19 @@ function openListPlaylistDialog(opts) {
       if (_lpMode === 'server') _lpLoadSchedule(list.id);
     });
   }
+}
+
+// In Spotify umbenannt (v2.0.1): Verknüpfung lösen — die Playlist bleibt, wie sie ist, die nächste wird neu angelegt
+async function _lpCheckRenamed(list) {
+  const renamed = await linkedPlaylistRenamed(list);
+  if (!renamed || _lpListId !== list.id || _lpState.phase !== 'intro' || !list.playlistId) return;
+  delete list.playlistId;
+  LS.save();
+  _lpTarget = 'update';
+  _lpEl('lp-renamed').textContent = I18N.t('lp_renamed', { name: renamed });
+  _lpEl('lp-renamed').classList.remove('hidden');
+  _lpRenderTarget();
+  _lpShow('intro');
 }
 
 // Ziel im Dialog: verknüpfte Playlist überschreiben oder neue anlegen (Text, Auswahl, Button)
@@ -508,6 +541,7 @@ function _lpApplyJob(job, { live = false } = {}) {
   else if (job.status === 'done') {
     const ext = job.appended || (job.mode === 'append' && !job.created);
     let text = I18N.t(job.rolled ? 'lp_done_roll' : ext ? 'lp_done_extend' : 'lp_done', { n, name, out: job.rolled });
+    if (job.renamedFrom) text += ' ' + I18N.t('lp_done_renamed', { name: job.renamedFrom });
     if (job.fewer) text += ' — ' + I18N.t(job.excluded ? 'lp_done_fewer_mem' : 'lp_done_fewer');
     _lpShow('done', { n, total, text, url: job.url });
     // Playlist in der Liste vermerken (der Server trägt sie auch in lists.json ein)

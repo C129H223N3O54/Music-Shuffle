@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.1] — 2026-12-15 — Renamed Playlist Stays
+
+### Changed
+- **A playlist to go renamed in Spotify is left alone** — before writing, the app and the server job read the linked playlist's name (`GET /playlists/{id}?fields=name`). If it no longer starts with "Music Shuffle – ", the playlist belongs to the user: songs and name stay untouched, the link is dropped and a new playlist is created (same name/number as before; rolling refreshes fill the new one with 250 songs). Applies to update, extend, rolling and the weekly mix. The dialog says so right away; the server job reports `renamedFrom`. If Spotify doesn't answer, nothing changes (as before).
+- The songs of the renamed playlist stay in the list's song memory, so the new playlist brings other songs.
+
+### Tests
+- `J16` renamed → old playlist untouched, new one created (250 instead of 25 for rolling), linked in `lists.json`; not renamed → same playlist. `U43` dialog hint, link dropped, new playlist, no write to the old one.
+
+---
+
 ## [2.0.0] — 2026-12-15 — Playlist to Go 2.0 & Spotify Rules
 
 Includes the never-released 1.12.0 (song memory, extend).

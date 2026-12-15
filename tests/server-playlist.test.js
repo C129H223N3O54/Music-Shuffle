@@ -39,7 +39,7 @@ const fake = {
   log: [],              // { t, method, path, auth }
   playlists: {},        // id → uris
   created: [],          // Namen neu angelegter Playlists
-  covers: [], recent: [], recentQueries: [],
+  covers: [], recent: [], recentQueries: [], names: {},
   delay: 0, rateLimitAt: -1, quotaAt: -1, rateLimitSecs: 2, albumReqs: 0, unauthorizeOnce: false, refreshes: [],
 };
 const FAKE_TOKEN_BODY = () => { const a = `SRV_ACCESS_${fake.n}`; fake.valid.add(a); return a; };
@@ -89,7 +89,7 @@ const fakeServer = http.createServer(async (q, r) => {
   }
   if (p === '/v1/me/playlists' && q.method === 'POST') {
     const id = `PLX${Object.keys(fake.playlists).length + 1}`;
-    fake.playlists[id] = []; fake.created.push(JSON.parse(body).name);
+    fake.playlists[id] = []; fake.created.push(JSON.parse(body).name); fake.names[id] = JSON.parse(body).name;
     return json({ id }, 201);
   }
   if ((m = p.match(/^\/v1\/playlists\/(\w+)\/items$/))) {
@@ -104,7 +104,8 @@ const fakeServer = http.createServer(async (q, r) => {
     const after = +u.searchParams.get('after') || 0;
     return json({ items: fake.recent.filter(x => Date.parse(x.played_at) > after) });
   }
-  if (/^\/v1\/playlists\/\w+$/.test(p) && q.method === 'PUT') return json(undefined, 200);
+  if ((m = p.match(/^\/v1\/playlists\/(\w+)$/)) && q.method === 'PUT') { const b = JSON.parse(body || '{}'); if (b.name) fake.names[m[1]] = b.name; return json(undefined, 200); }
+  if ((m = p.match(/^\/v1\/playlists\/(\w+)$/)) && q.method === 'GET') return fake.playlists[m[1]] ? json({ name: fake.names[m[1]] || 'Music Shuffle – ?' }) : json({ error: { status: 404 } }, 404);
   if (p === '/v1/me/library' && q.method === 'PUT') return json(undefined, 200);
   json({ error: { status: 404 } }, 404);
 });
@@ -361,6 +362,27 @@ const repeats = uris => { let n = 0; uris.forEach((u, i) => { for (let k = 1; k 
         && early === null && j?.status === 'done' && j.scheduled === true && j.mode === 'roll' && j.rolled === 20 && after.length === 25 && after.every(u => !before.includes(u))
         && days === 7 && del.status === 200 && left.length === 0,
       `PUT ${put.status}, ungültig ${bad.status}, gelistet ${listed.length} (${Object.keys(listed[0] || {}).join(',')}), Termin ${berlin}; vorher Job ${JSON.stringify(early)}; danach ${j?.status}, scheduled ${j?.scheduled}, ${j?.mode}, raus ${j?.rolled}, Größe ${after.length}; nächster Lauf +${days} Tage; DELETE ${del.status} → ${left.length}${j?.errorMessage ? ', Fehler ' + j.errorMessage : ''}`);
+  }
+
+  // J16 In Spotify umbenannt (v2.0.1): Playlist bleibt unverändert, neue wird angelegt und verknüpft —
+  //     auch beim Rollieren und im Wochenmix; nicht umbenannt → wie bisher dieselbe Playlist
+  {
+    const run = async (body) => { await req('POST', '/api/playlist-job', body); return waitJob(x => x && !['running', 'waiting', 'saving'].includes(x.status), 30000); };
+    const l = { ...rollList, playlistId: rollPid };
+    const same = await run(jobBody(l, 20));
+    await req('DELETE', '/api/playlist-job');
+    fake.names[rollPid] = 'Meine Lieblinge';
+    const old = [...fake.playlists[rollPid]];
+    const createdBefore = fake.created.length;
+    const j = await run({ ...jobBody(l, 25), mode: 'roll' });
+    await req('DELETE', '/api/playlist-job');
+    const lists = (await req('GET', '/api/lists')).json.lists;
+    const untouched = fake.playlists[rollPid].join() === old.join() && fake.names[rollPid] === 'Meine Lieblinge';
+    check('J16 Umbenannt: alte Playlist unverändert, neue angelegt (250 statt 25 bei Rollierend) und in lists.json verknüpft, Hinweis im Status',
+      same?.status === 'done' && same.playlistId === rollPid && !same.renamedFrom
+        && j?.status === 'done' && j.playlistId !== rollPid && j.created && j.renamedFrom === 'Meine Lieblinge' && j.mode === 'replace' && j.size === 250
+        && fake.created.length === createdBefore + 1 && untouched && lists.find(x => x.id === 'lr1')?.playlistId === j.playlistId,
+      `nicht umbenannt → ${same?.playlistId === rollPid ? 'dieselbe' : same?.playlistId}; umbenannt → ${j?.status} ${j?.playlistId} (neu ${j?.created}), Hinweis „${j?.renamedFrom}", ${j?.mode}/${j?.size}, alte unverändert ${untouched}, lists.json ${lists.find(x => x.id === 'lr1')?.playlistId}${j?.errorMessage ? ', Fehler ' + j.errorMessage : ''}`);
   }
 
   // J4 Token-Rotation: Spotify lehnt das Access-Token ab (401) → Server erneuert, speichert das NEUE
