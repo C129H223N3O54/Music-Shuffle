@@ -54,8 +54,13 @@ function validateInput(b) {
   const lang = b.lang === 'en' ? 'en' : 'de';
   const market = typeof b.market === 'string' && /^[A-Z]{2}$/.test(b.market) ? b.market : 'DE';
   // append (v1.12.0): an die verknüpfte Playlist anhängen statt sie zu überschreiben
-  const mode = b.mode === 'append' && isId(b.list.playlistId) ? 'append' : 'replace';
-  return { list: b.list, size, settings, lock, blacklist, lang, market, mode };
+  // append (v1.12.0): anhängen; roll (v2.0.0): älteste/gehörte raus, size neue rein — beides braucht die verknüpfte Playlist
+  const mode = ['append', 'roll'].includes(b.mode) && isId(b.list.playlistId) ? b.mode : 'replace';
+  // eigenes Cover (v2.0.0): JPEG als Base64 (Spotify: max. 256 KB)
+  const cover = typeof b.cover === 'string' && b.cover.length <= 350000 && /^[A-Za-z0-9+/=]+$/.test(b.cover) ? b.cover : null;
+  // Nur Neuerscheinungen ab Datum (v2.0.0)
+  const releasedAfter = typeof b.releasedAfter === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.releasedAfter) ? b.releasedAfter : null;
+  return { list: b.list, size, settings, lock, blacklist, lang, market, mode, releasedAfter, cover };
 }
 
 // ── Song-Gedächtnis der Playlist für unterwegs (v1.12.0) ─────────────────────
@@ -72,6 +77,7 @@ function createPlaylistMemory(file, log = console) {
     if (!isPlainObject(data)) data = {};
     if (!isPlainObject(data.lists)) data.lists = {};
     if (!isPlainObject(data.playlists)) data.playlists = {};
+    if (!isPlainObject(data.meta)) data.meta = {};
     return data;
   };
   const save = () => {
@@ -84,11 +90,22 @@ function createPlaylistMemory(file, log = console) {
   };
   const ids = v => (Array.isArray(v) ? v.filter(isId) : []);
   const validList = id => typeof id === 'string' && id.length > 0 && id.length <= 64;
+  const pl = id => (data.meta[id] || (data.meta[id] = { order: [], played: [], covered: false }));
   return {
     get(listId, playlistId = null) {
-      const d = load(), l = d.lists[listId];
-      return { songs: l?.tracks?.length || 0, ids: l?.ids || [], playlistIds: (isId(playlistId) && d.playlists[playlistId]) || [] };
+      const d = load(), l = d.lists[listId], m = isId(playlistId) ? d.meta[playlistId] : null;
+      return { songs: l?.tracks?.length || 0, ids: l?.ids || [], playlistIds: (isId(playlistId) && d.playlists[playlistId]) || [],
+               order: m?.order || [], played: m?.played || [] };
     },
+    // v2.0.0: Reihenfolge der Playlist (URIs, für „rollierend"), unterwegs gehörte Songs, eigenes Cover
+    setOrder(playlistId, uris) { if (!isId(playlistId)) return; load(); pl(playlistId).order = (uris || []).filter(u => typeof u === 'string').slice(-MEMORY_MAX); save(); },
+    markPlayed(playlistId, trackIds) {
+      if (!isId(playlistId)) return; load(); const m = pl(playlistId);
+      m.played = [...new Set([...m.played, ...ids(trackIds)])].slice(-MEMORY_MAX); save();
+    },
+    hasCover(playlistId) { return !!load().meta[playlistId]?.covered; },
+    markCovered(playlistId) { if (!isId(playlistId)) return; load(); pl(playlistId).covered = true; save(); },
+    linkedPlaylists() { const d = load(); return new Set([...Object.keys(d.playlists), ...Object.keys(d.meta)]); },
     // tracks: Song-IDs (für die Anzahl), all: alle IDs inkl. Versionen (zum Ausschließen)
     record(listId, playlistId, { tracks = [], all = [] } = {}, { append = false } = {}) {
       if (!validList(listId)) return false;
@@ -109,7 +126,7 @@ function createPlaylistMemory(file, log = console) {
       if (d.lists[listId]) { delete d.lists[listId]; save(); }
       return true;
     },
-    resetAll() { data = { lists: {}, playlists: {} }; save(); return true; },
+    resetAll() { data = { lists: {}, playlists: {}, meta: {} }; save(); return true; },
   };
 }
 
@@ -255,9 +272,10 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
         State.artistTrackHistory = inp.lock;
         return list;
       };
-      this.__build = function (list, size, resumeJson, signal, onProgress, onCheckpoint, excludeJson) {
+      this.__build = function (list, size, resumeJson, signal, onProgress, onCheckpoint, optsJson) {
+        const o = optsJson ? JSON.parse(optsJson) : {};
         return buildListPlaylistTracks(list, { size, signal, onProgress, onCheckpoint, patient: true,
-          resume: resumeJson ? JSON.parse(resumeJson) : null, exclude: excludeJson ? JSON.parse(excludeJson) : null });
+          resume: resumeJson ? JSON.parse(resumeJson) : null, exclude: o.exclude || null, releasedAfter: o.releasedAfter || null });
       };
       this.__save = (list, uris, append) => saveListPlaylist(list, uris, { append });
       this.__api = SpotifyAPI;
@@ -324,34 +342,55 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
 
       // Song-Gedächtnis: Songs aus früheren Playlists der Liste (+ beim Erweitern alles, was schon
       // in dieser Playlist steht) kommen nicht wieder (v1.12.0)
-      const append = j.mode === 'append';
-      const mem = memory ? memory.get(j.listId, append ? j.playlistId : null) : { ids: [], playlistIds: [] };
+      const append = j.mode === 'append', roll = j.mode === 'roll';
+      const mem = memory ? memory.get(j.listId, append || roll ? j.playlistId : null) : { ids: [], playlistIds: [], order: [], played: [] };
       const exclude = [...new Set([...mem.ids, ...mem.playlistIds])];
       j.excluded = mem.songs || 0;
+      // Rollierend (v2.0.0): Die Playlist behält ihre Größe — zuerst fliegen unterwegs gehörte Songs
+      // raus, dann die ältesten; dafür kommen gleich viele neue dazu. Ohne bekannte Reihenfolge
+      // (Playlist älter als v2.0.0) wird einfach angehängt.
+      let keep = null;
+      if (roll && mem.order.length) {
+        const played = new Set(mem.played), out = new Set(), idOf = u => u.split(':').pop();
+        for (const u of mem.order) if (out.size < j.size && played.has(idOf(u))) out.add(u);
+        for (const u of mem.order) if (out.size < j.size) out.add(u);
+        keep = mem.order.filter(u => !out.has(u));
+      }
 
       const tracks = await sb.__build(list, j.size, j.checkpoint ? JSON.stringify(j.checkpoint) : null, abort.signal,
         n => { j.n = n; j.updatedAt = Date.now(); persistSoon(); },
-        cp => { j.checkpoint = cp; persistSoon(); }, exclude.length ? JSON.stringify(exclude) : null);
+        cp => { j.checkpoint = cp; persistSoon(); }, JSON.stringify({ exclude, releasedAfter: j.input?.releasedAfter || null }));
       if (abort.signal.aborted) throw jobError('ABORTED');
       if (!tracks.length) throw jobError('NO_TRACKS', 'Keine passenden Songs gefunden');
 
       j.status = 'saving'; j.n = tracks.length; j.waitUntil = null; j.updatedAt = Date.now();
       j.checkpoint = JSON.parse(JSON.stringify(j.checkpoint || null));
       persistNow();
-      const pl = await sb.__save(list, tracks.map(t => t.uri), append);
+      const newUris = tracks.map(t => t.uri);
+      const finalUris = keep ? [...keep, ...newUris] : newUris;
+      const pl = await sb.__save(list, finalUris, (append || roll) && !keep);
       if (abort.signal.aborted) throw jobError('ABORTED');
       try {
-        memory?.record(j.listId, pl.id, { tracks: tracks.map(t => t.id), all: tracks.flatMap(t => [t.id, ...(t.variantIds || [])]) },
+        const keptIds = keep ? keep.map(u => u.split(':').pop()).filter(isId) : [];
+        memory?.record(j.listId, pl.id, { tracks: tracks.map(t => t.id), all: [...keptIds, ...tracks.flatMap(t => [t.id, ...(t.variantIds || [])])] },
           { append: !!pl.appended });
+        const before = pl.appended ? (memory?.get(j.listId, pl.id).order || []) : [];
+        memory?.setOrder(pl.id, pl.appended ? [...before, ...newUris] : finalUris);
       } catch (err) { log.warn('[Job] Song-Gedächtnis:', err.message); }
+      // Eigenes Cover (v2.0.0): einmal pro Playlist, braucht die Freigabe ugc-image-upload
+      if (j.input?.cover && memory && !memory.hasCover(pl.id) && grant.hasScope?.('ugc-image-upload')) {
+        try { await sb.__api.uploadPlaylistCover(pl.id, j.input.cover); memory.markCovered(pl.id); }
+        catch (err) { log.warn('[Job] Cover nicht hochgeladen:', err.message); }
+      }
 
       Object.assign(j, {
         status: 'done', n: tracks.length, playlistId: pl.id, created: !!pl.created,
-        url: `https://open.spotify.com/playlist/${pl.id}`, fewer: tracks.length < j.size,
+        url: `https://open.spotify.com/playlist/${pl.id}`, fewer: tracks.length < j.size, appended: !!pl.appended,
+        rolled: keep ? mem.order.length - keep.length : 0,
         waitUntil: null, finishedAt: Date.now(), updatedAt: Date.now(), input: null, checkpoint: null,
       });
       try { setListPlaylistId?.(j.listId, pl.id, { playlistNo: j.playlistNo, playlistSeq: j.playlistSeq }); } catch (err) { log.warn('[Job] playlistId nicht in lists.json:', err.message); }
-      log.log(`[Job] Playlist „${j.listName}" ${pl.appended ? 'erweitert' : 'fertig'}: ${tracks.length} Songs → ${pl.id} (${j.requests || 0} Anfragen an Spotify${j.excluded ? `, ${j.excluded} gemerkte Songs ausgelassen` : ''})`);
+      log.log(`[Job] Playlist „${j.listName}" ${keep ? `rollierend aufgefrischt (${mem.order.length - keep.length} raus)` : pl.appended ? 'erweitert' : 'fertig'}: ${tracks.length} Songs → ${pl.id} (${j.requests || 0} Anfragen an Spotify${j.excluded ? `, ${j.excluded} gemerkte Songs ausgelassen` : ''})${j.scheduled ? ' [Zeitplan]' : ''}`);
     } catch (err) {
       if (abort.signal.aborted || j.status === 'cancelled' || err.code === 'ABORTED') {
         Object.assign(j, { status: 'cancelled', finishedAt: j.finishedAt || Date.now(), waitUntil: null, input: null, checkpoint: null });
@@ -371,7 +410,7 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
   }
 
   // ── API ──────────────────────────────────────────────────
-  function start(body, { user = null } = {}) {
+  function start(body, { user = null, scheduled = false } = {}) {
     if (active()) throw jobError('JOB_RUNNING', 'Es läuft bereits eine Playlist');
     const input = validateInput(body);
     job = {
@@ -381,6 +420,7 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
       playlistId: isId(input.list.playlistId) ? input.list.playlistId : null, url: null, created: null, fewer: false,
       playlistNo: posInt(input.list.playlistNo), playlistSeq: posInt(input.list.playlistSeq), // „… (2)" (v1.11.0)
       mode: input.mode, excluded: 0, // erweitern + Song-Gedächtnis (v1.12.0)
+      scheduled, // vom Wochenmix gestartet (v2.0.0)
       error: null, errorMessage: null, finishedAt: null, input, checkpoint: null,
     };
     persistNow();
@@ -425,4 +465,129 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
   return { status, start, cancel, resume, stop, active, clear };
 }
 
-module.exports = { createPlaylistJobs, createPlaylistMemory, validateInput };
+// ── Wochenmix (v2.0.0) ────────────────────────────────────────────────────────
+// Pro Liste ein Zeitplan: Wochentag + Stunde in der Zeitzone des Nutzers. Zur Zeit baut der Server
+// die Playlist selbst — mit der aktuellen Liste, Blacklist und Song-Sperre vom Server und den beim
+// Speichern gewählten Einstellungen. Läuft gerade ein anderer Job, wird es beim nächsten Takt versucht.
+// data/playlist-schedule.json
+function nextRunAt(weekday, hour, tz, from = Date.now()) {
+  let fmt;
+  try { fmt = new Intl.DateTimeFormat('en-US', { timeZone: tz || 'UTC', weekday: 'short', hour: 'numeric', hourCycle: 'h23' }); }
+  catch { fmt = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', hour: 'numeric', hourCycle: 'h23' }); }
+  const days = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const start = Math.floor(from / 3600e3) * 3600e3 + 3600e3; // nächste volle Stunde (UTC-Stunden = überall volle Stunden, bis auf halbe Zonen)
+  for (let t = start; t < start + 8 * 24 * 3600e3; t += 3600e3) {
+    const p = Object.fromEntries(fmt.formatToParts(new Date(t)).map(x => [x.type, x.value]));
+    if (days[p.weekday] === weekday && Number(p.hour) === hour) return t;
+  }
+  return start + 7 * 24 * 3600e3;
+}
+
+function createPlaylistSchedule({ file, jobs, buildInput, log = console, tickMs = 5 * 60000 }) {
+  let data = { schedules: {} };
+  try { const d = JSON.parse(fs.readFileSync(file, 'utf8')); if (isPlainObject(d?.schedules)) data = d; } catch {}
+  const save = () => {
+    try { fs.mkdirSync(path.dirname(file), { recursive: true }); const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(data)); fs.renameSync(tmp, file); }
+    catch (err) { log.warn(`[Plan] Zeitplan nicht gespeichert: ${err.message}`); }
+  };
+  const pub = s => { const { cover, settings, ...rest } = s; return rest; };
+  function list() { return Object.values(data.schedules).map(pub); }
+  function put(b, user) {
+    if (!isPlainObject(b) || typeof b.listId !== 'string' || !b.listId || b.listId.length > 64) throw jobError('BAD_INPUT', 'listId fehlt');
+    const weekday = Number.isInteger(b.weekday) && b.weekday >= 0 && b.weekday <= 6 ? b.weekday : 1;
+    const hour = Number.isInteger(b.hour) && b.hour >= 0 && b.hour <= 23 ? b.hour : 3;
+    let tz = typeof b.tz === 'string' && b.tz.length <= 64 ? b.tz : 'UTC';
+    try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); } catch { tz = 'UTC'; }
+    const s = {
+      listId: b.listId, user, weekday, hour, tz,
+      mode: ['update', 'extend', 'roll'].includes(b.mode) ? b.mode : 'roll',
+      size: [25, 50, 100, 250, 500].includes(b.size) ? b.size : 50,
+      recent: [0, 3, 6, 12].includes(b.recent) ? b.recent : 0,
+      settings: isPlainObject(b.settings) ? b.settings : {},
+      blacklistEnabled: b.blacklistEnabled !== false,
+      lang: b.lang === 'en' ? 'en' : 'de',
+      market: typeof b.market === 'string' && /^[A-Z]{2}$/.test(b.market) ? b.market : 'DE',
+      cover: typeof b.cover === 'string' && b.cover.length <= 350000 && /^[A-Za-z0-9+/=]+$/.test(b.cover) ? b.cover : null,
+      createdAt: data.schedules[b.listId]?.createdAt || Date.now(), lastRun: data.schedules[b.listId]?.lastRun || null,
+    };
+    s.nextRun = nextRunAt(weekday, hour, tz);
+    data.schedules[b.listId] = s;
+    save();
+    log.log(`[Plan] Wochenmix für Liste ${b.listId}: ${s.mode}, nächster Lauf ${new Date(s.nextRun).toISOString()}`);
+    return pub(s);
+  }
+  function remove(listId) { if (data.schedules[listId]) { delete data.schedules[listId]; save(); } }
+  function clear() { data = { schedules: {} }; save(); }
+  function tick(now = Date.now()) {
+    for (const s of Object.values(data.schedules)) {
+      if (now < s.nextRun || jobs.active()) continue;
+      let input;
+      try { input = buildInput(s); } catch (err) { input = null; log.warn(`[Plan] Liste ${s.listId}: ${err.message}`); }
+      s.lastRun = now; s.nextRun = nextRunAt(s.weekday, s.hour, s.tz, now);
+      if (input) {
+        try { jobs.start(input, { user: s.user, scheduled: true }); log.log(`[Plan] Wochenmix für „${input.list.name}" gestartet`); }
+        catch (err) { log.warn(`[Plan] Start fehlgeschlagen: ${err.message}`); }
+      } else s.lastError = 'LIST_MISSING';
+      save();
+      break; // ein Job gleichzeitig
+    }
+  }
+  let timer = null;
+  return { list, put, remove, clear, tick, start() { timer = setInterval(() => tick(), tickMs); timer.unref?.(); }, stop() { clearInterval(timer); } };
+}
+
+// ── Unterwegs gehört (v2.0.0) ─────────────────────────────────────────────────
+// Holt mit dem Server-Zugang alle 30 min die zuletzt gehörten Songs (Spotify hält nur 50 vor) und
+// merkt sich die, die in einer Playlist für unterwegs liefen. Die App übernimmt sie beim nächsten
+// Öffnen in Statistik und Song-Sperre und hakt sie ab. data/remote-plays.json
+function createRemotePlays({ file, grant, memory, apiBase = APP_API, log = console, pollMs = 30 * 60000 }) {
+  let data = { cursor: 0, plays: [], blockedUntil: 0 };
+  try { const d = JSON.parse(fs.readFileSync(file, 'utf8')); if (Array.isArray(d?.plays)) data = { blockedUntil: 0, ...d }; } catch {}
+  const save = () => {
+    try { fs.mkdirSync(path.dirname(file), { recursive: true }); const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(data)); fs.renameSync(tmp, file); }
+    catch (err) { log.warn(`[Unterwegs] nicht gespeichert: ${err.message}`); }
+  };
+  async function poll() {
+    if (!grant.hasScope?.('user-read-recently-played') || Date.now() < data.blockedUntil) return 0;
+    let token;
+    try { ({ token } = await grant.accessToken()); } catch { return 0; }
+    const q = new URLSearchParams({ limit: '50' });
+    if (data.cursor) q.set('after', String(data.cursor));
+    let r;
+    try { r = await fetch(`${apiBase}/me/player/recently-played?${q}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) }); }
+    catch (err) { log.warn(`[Unterwegs] Spotify nicht erreichbar: ${err.message}`); return 0; }
+    if (r.status === 429) { data.blockedUntil = Date.now() + (parseInt(r.headers.get('retry-after') || '', 10) || 3600) * 1000; save(); return 0; }
+    if (!r.ok) { log.warn(`[Unterwegs] HTTP ${r.status}`); return 0; }
+    const d = await r.json().catch(() => null);
+    const linked = memory.linkedPlaylists();
+    const seen = new Set(data.plays.map(p => `${p.ts}:${p.trackId}`));
+    let added = 0, max = data.cursor;
+    for (const it of d?.items || []) {
+      const ts = Date.parse(it.played_at); const t = it.track;
+      if (!Number.isFinite(ts) || !t || !isId(t.id)) continue;
+      max = Math.max(max, ts);
+      const pid = it.context?.type === 'playlist' ? String(it.context.uri || '').split(':').pop() : null;
+      if (!pid || !linked.has(pid) || seen.has(`${ts}:${t.id}`)) continue;
+      data.plays.push({ ts, trackId: t.id, uri: t.uri, name: String(t.name || '').slice(0, 200), duration: t.duration_ms || 0,
+        artistId: t.artists?.[0]?.id || null, artistName: String(t.artists?.[0]?.name || '').slice(0, 200), playlistId: pid });
+      memory.markPlayed(pid, [t.id]);
+      added++;
+    }
+    data.cursor = max;
+    data.plays = data.plays.slice(-2000);
+    save();
+    if (added) log.log(`[Unterwegs] ${added} gehörte Songs aus Playlists für unterwegs übernommen`);
+    return added;
+  }
+  let timer = null;
+  return {
+    poll,
+    list() { return data.plays; },
+    ack(until) { const n = data.plays.length; data.plays = data.plays.filter(p => p.ts > until); if (data.plays.length !== n) save(); },
+    clear() { data = { cursor: 0, plays: [], blockedUntil: 0 }; save(); },
+    start() { setTimeout(() => poll().catch(() => {}), 60000).unref?.(); timer = setInterval(() => poll().catch(() => {}), pollMs); timer.unref?.(); },
+    stop() { clearInterval(timer); },
+  };
+}
+
+module.exports = { createPlaylistJobs, createPlaylistMemory, createPlaylistSchedule, createRemotePlays, nextRunAt, validateInput };

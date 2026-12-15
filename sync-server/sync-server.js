@@ -42,7 +42,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const { createGrantStore } = require('./spotify-grant');
-const { createPlaylistJobs, createPlaylistMemory } = require('./playlist-job');
+const { createPlaylistJobs, createPlaylistMemory, createPlaylistSchedule, createRemotePlays } = require('./playlist-job');
 
 const PORT = process.env.PORT || 3001;
 const DATA_DIR        = process.env.DATA_DIR        || '/data';
@@ -56,6 +56,9 @@ const CONFIG_FILE     = process.env.CONFIG_FILE     || path.join(DATA_DIR, 'conf
 const GRANT_FILE      = process.env.GRANT_FILE      || path.join(DATA_DIR, 'spotify-grant.json');
 const JOB_FILE        = process.env.JOB_FILE        || path.join(DATA_DIR, 'playlist-job.json');
 const MEMORY_FILE     = process.env.MEMORY_FILE     || path.join(DATA_DIR, 'playlist-memory.json');
+const SCHEDULE_FILE   = process.env.SCHEDULE_FILE   || path.join(DATA_DIR, 'playlist-schedule.json');
+const REMOTE_FILE     = process.env.REMOTE_FILE     || path.join(DATA_DIR, 'remote-plays.json');
+const TEST_HOOKS      = process.env.TEST_HOOKS === '1'; // nur Tests: Zeitplan/Abfrage sofort auslösen
 
 // Web-App (optional): Ordner mit index.html, js/, icons/ … — im Container /app/web
 const WEB_DIR  = process.env.WEB_DIR ? path.resolve(process.env.WEB_DIR) : null;
@@ -217,6 +220,24 @@ const jobs = createPlaylistJobs({
   },
 });
 
+// Wochenmix (v2.0.0): Job-Eingabe aus den Daten des Servers — aktuelle Liste, Blacklist, Song-Sperre
+const schedule = createPlaylistSchedule({
+  file: SCHEDULE_FILE, jobs,
+  buildInput(s) {
+    const l = (loadData().lists || []).find(x => x && x.id === s.listId);
+    if (!l) throw new Error('Liste gibt es nicht mehr');
+    const bl = s.blacklistEnabled ? (loadBlacklist().blacklist || []).map(b => (typeof b === 'string' ? b : b?.id)).filter(Boolean) : [];
+    const lock = l.filters?.noRepeat !== false ? (loadHistory().history || {}) : {};
+    let releasedAfter = null;
+    if (s.recent) { const d = new Date(); d.setMonth(d.getMonth() - s.recent); releasedAfter = d.toISOString().slice(0, 10); }
+    const mode = l.playlistId ? { update: 'replace', extend: 'append', roll: 'roll' }[s.mode] : 'replace'; // noch keine Playlist → erst anlegen
+    return { list: l, mode, size: mode === 'roll' ? s.size : Math.max(s.size, 100), releasedAfter,
+             settings: s.settings, lock, blacklist: bl, lang: s.lang, market: s.market, cover: s.cover };
+  },
+});
+// Unterwegs gehört (v2.0.0): zuletzt gehörte Songs aus den Playlists für unterwegs
+const remotePlays = createRemotePlays({ file: REMOTE_FILE, grant, memory, apiBase: SPOTIFY_API_URL });
+
 // ── HTTP HELPERS ──────────────────────────────────────────
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -227,7 +248,7 @@ const SECURITY_HEADERS = {
 
 function corsHeaders(req) {
   const h = {
-    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Max-Age': '600',
   };
@@ -537,11 +558,34 @@ const server = http.createServer(async (req, res) => {
       jobs.clear();
       grant.remove();
       memory.resetAll();
+      schedule.clear();
+      remotePlays.clear();
       clearUserExtras();
       const ok = saveData({ lists: [] }) && saveStats({ plays: [], shuffles: 0 }) && saveBlacklist({ blacklist: [] }) && saveHistory({ history: {} });
       console.warn(`[Sync] Spotify getrennt — alle Nutzerdaten gelöscht (${auth.user || 'ohne Anmeldung'})`);
       return sendJSON(req, res, ok ? 200 : 500, ok ? { success: true } : { error: 'Löschen fehlgeschlagen' });
     }
+
+    // ── Wochenmix (v2.0.0): GET → { schedules }, PUT { listId, weekday, hour, tz, mode, size, recent, … }, DELETE ?listId=
+    if (pathname === '/api/playlist-schedule') {
+      if (req.method === 'GET') return sendJSON(req, res, 200, { schedules: schedule.list() });
+      if (req.method === 'PUT') {
+        const b = await readBody(req);
+        try { return sendJSON(req, res, 200, { schedule: schedule.put(b, auth.user || null) }); }
+        catch (err) { return sendJSON(req, res, 400, { error: err.message }); }
+      }
+      if (req.method === 'DELETE') { schedule.remove(query.get('listId') || ''); return sendJSON(req, res, 200, { success: true }); }
+    }
+
+    // ── Unterwegs gehört (v2.0.0): GET → { plays }, DELETE ?until=<ts> → bis dahin übernommen
+    if (pathname === '/api/remote-plays') {
+      if (req.method === 'GET') return sendJSON(req, res, 200, { plays: remotePlays.list() });
+      if (req.method === 'DELETE') { remotePlays.ack(Number(query.get('until')) || 0); return sendJSON(req, res, 200, { success: true }); }
+    }
+
+    // nur Tests: Zeitplan-Takt / Abfrage sofort auslösen
+    if (TEST_HOOKS && pathname === '/api/_test/tick' && req.method === 'POST') { schedule.tick(Number(query.get('now')) || Date.now()); return sendJSON(req, res, 200, jobs.status()); }
+    if (TEST_HOOKS && pathname === '/api/_test/poll' && req.method === 'POST') return sendJSON(req, res, 200, { added: await remotePlays.poll() });
 
     // ── Song-Gedächtnis der Playlist für unterwegs (v1.12.0)
     //    GET ?listId=…[&playlistId=…] → { songs, ids, playlistIds }; POST { listId, playlistId, tracks, ids, append }
@@ -592,6 +636,7 @@ server.listen(PORT, '0.0.0.0', () => {
   const g = grant.status();
   console.log(g.connected ? `[Sync] Server-Zugang zu Spotify: verbunden (${g.user})` : '[Sync] Server-Zugang zu Spotify: nicht verbunden (Playlist für unterwegs läuft dann im Browser)');
   jobs.resume(); // angefangene Playlist nach Neustart/Update fortsetzen
+  if (!TEST_HOOKS) { schedule.start(); remotePlays.start(); } // Wochenmix + Unterwegs gehört (v2.0.0)
 });
 
 // Letzte Sicherung: ein unerwarteter Fehler in einem Request beendet nicht den ganzen Server
@@ -599,7 +644,7 @@ process.on('unhandledRejection', err => console.error('[Sync] Unerwarteter Fehle
 
 function shutdown() {
   console.log('[Sync] Stopping...');
-  jobs.stop();
+  jobs.stop(); schedule.stop(); remotePlays.stop();
   albumCache.flush();
   trackCache.flush();
   server.close(() => process.exit(0));

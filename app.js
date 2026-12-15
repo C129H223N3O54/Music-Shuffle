@@ -79,7 +79,7 @@ async function bootApp() {
   // Neue Version auf dem Server? Beim Start, alle 30 min und wenn der Tab wieder sichtbar wird
   checkForUpdate();
   setInterval(checkForUpdate, 30 * 60000);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { checkForUpdate(); if (State.lists && typeof importRemotePlays === 'function') importRemotePlays().catch(() => {}); } });
 
   const synced = await Sync.load();
   if (synced) console.log('[Sync] Synced');
@@ -112,6 +112,7 @@ async function bootApp() {
   if (_deferredPrompt) showInstallBanner();
   updateNotificationBtn();
   initListPlaylist(); // läuft/lief auf dem Server eine Playlist für unterwegs?
+  importRemotePlays(); // unterwegs Gehörtes übernehmen (v2.0.0)
 
 }
 
@@ -285,6 +286,11 @@ function bindAllEvents() {
   document.getElementById('lp-local')?.addEventListener('click', startListPlaylistLocal);
   document.querySelectorAll('input[name="lp-target"]').forEach(r => r.addEventListener('change', () => { if (r.checked) setListPlaylistTarget(r.value); }));
   document.getElementById('lp-memory-reset')?.addEventListener('click', resetListPlaylistMemory);
+  document.getElementById('lp-size')?.addEventListener('change', e => setListPlaylistOptions({ size: e.target.value }));
+  document.getElementById('lp-recent')?.addEventListener('change', e => setListPlaylistOptions({ recent: e.target.value }));
+  document.getElementById('lp-roll-size')?.addEventListener('change', e => setListPlaylistOptions({ roll: e.target.value }));
+  ['lp-sched-on', 'lp-sched-day', 'lp-sched-hour'].forEach(id => document.getElementById(id)?.addEventListener('change', saveListPlaylistSchedule));
+  document.getElementById('lp-reconnect')?.addEventListener('click', reconnectServerGrant);
   document.getElementById('lp-cancel')?.addEventListener('click', closeListPlaylistDialog);
   document.getElementById('lp-min')?.addEventListener('click', minimizeListPlaylistDialog);
   document.getElementById('lp-chip')?.addEventListener('click', restoreListPlaylistDialog);

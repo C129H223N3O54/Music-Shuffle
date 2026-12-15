@@ -660,9 +660,35 @@
       <div class="lp-choice hidden" id="lp-choice" role="radiogroup">
         <label class="lp-choice-opt"><input type="radio" name="lp-target" value="update" checked /> <span data-i18n="lp_choice_update">Bestehende aktualisieren</span></label>
         <label class="lp-choice-opt"><input type="radio" name="lp-target" value="extend" /> <span data-i18n="lp_choice_extend">Bestehende erweitern</span></label>
+        <label class="lp-choice-opt hidden" id="lp-choice-roll"><input type="radio" name="lp-target" value="roll" /> <span data-i18n="lp_choice_roll">Rollierend auffrischen</span></label>
         <label class="lp-choice-opt"><input type="radio" name="lp-target" value="new" /> <span data-i18n="lp_choice_new">Neue erstellen</span></label>
       </div>
       <p class="modal-text lp-text" id="lp-target"></p>
+      <div class="lp-options" id="lp-options">
+        <label class="lp-opt" id="lp-size-row"><span data-i18n="lp_size">Größe</span>
+          <select id="lp-size"><option value="100">100 Songs</option><option value="250" selected>250 Songs</option><option value="500">500 Songs</option></select>
+          <span class="lp-opt-hint" id="lp-size-hint"></span></label>
+        <label class="lp-opt hidden" id="lp-roll-row"><span data-i18n="lp_roll">Austauschen</span>
+          <select id="lp-roll-size"><option value="25">25 Songs</option><option value="50" selected>50 Songs</option><option value="100">100 Songs</option></select></label>
+        <label class="lp-opt"><span data-i18n="lp_recent">Auswahl</span>
+          <select id="lp-recent">
+            <option value="0" data-i18n="lp_recent_all">Alle Songs</option>
+            <option value="3" data-i18n="lp_recent_3">Neuerscheinungen (3 Monate)</option>
+            <option value="6" data-i18n="lp_recent_6">Neuerscheinungen (6 Monate)</option>
+            <option value="12" data-i18n="lp_recent_12">Neuerscheinungen (12 Monate)</option>
+          </select></label>
+      </div>
+      <p class="modal-text lp-text lp-remaining hidden" id="lp-remaining"></p>
+      <div class="lp-schedule hidden" id="lp-schedule">
+        <label class="lp-opt"><input type="checkbox" id="lp-sched-on" /> <span data-i18n="lp_sched">Jede Woche automatisch:</span></label>
+        <select id="lp-sched-day" aria-label="Wochentag">
+          <option value="1" data-i18n="day_1">Montag</option><option value="2" data-i18n="day_2">Dienstag</option><option value="3" data-i18n="day_3">Mittwoch</option>
+          <option value="4" data-i18n="day_4">Donnerstag</option><option value="5" data-i18n="day_5">Freitag</option><option value="6" data-i18n="day_6">Samstag</option><option value="0" data-i18n="day_0">Sonntag</option>
+        </select>
+        <select id="lp-sched-hour" aria-label="Uhrzeit"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3" selected>03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select>
+        <span class="lp-opt-hint" id="lp-sched-info"></span>
+      </div>
+      <p class="modal-text lp-text lp-scopes hidden" id="lp-scopes"><span data-i18n="lp_scopes">Für ein eigenes Cover und „Unterwegs gehört“ braucht der Server einmal neue Rechte von Spotify.</span> <button type="button" class="lp-link" id="lp-reconnect" data-i18n="lp_reconnect">Server neu verbinden</button></p>
       <p class="modal-text lp-text lp-memory hidden" id="lp-memory"><span id="lp-memory-text"></span> <button type="button" class="lp-link" id="lp-memory-reset" data-i18n="lp_memory_reset">Gedächtnis zurücksetzen</button></p>
       <p class="modal-sub lp-mode hidden" id="lp-mode"></p>
       <p class="lp-local-row hidden" id="lp-local-row"><button type="button" class="lp-link" id="lp-local">oder im Browser erstellen</button></p>

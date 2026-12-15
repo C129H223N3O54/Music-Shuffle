@@ -117,7 +117,7 @@ const SpotifyAPI = (() => {
   // Der Browser-Login bleibt unberührt: Spotify rotiert Refresh-Tokens, ein geteiltes
   // Token würde den Browser abmelden. Code + Verifier gehen an den Server, der tauscht
   // selbst ein — das Server-Token sieht der Browser nie.
-  const SERVER_SCOPES = 'playlist-modify-private playlist-modify-public';
+  const SERVER_SCOPES = 'playlist-modify-private playlist-modify-public user-read-recently-played ugc-image-upload'; // v2.0.0: + „Unterwegs gehört", eigenes Cover
   async function startServerGrant() {
     if (!_clientId) throw new Error('Client ID not set');
     const { verifier, challenge } = await _pkce();
@@ -517,8 +517,12 @@ const SpotifyAPI = (() => {
   ];
   const RE_COMMENTARY = /\b(commentary|kommentar)\b/i;
 
+  // Veröffentlichungsdatum als vergleichbarer Text: „2026" → „2026-12-31", „2026-05" → „2026-05-31"
+  function _releaseEnd(d) { d = String(d || ''); return d.length === 4 ? d + '-12-31' : d.length === 7 ? d + '-31' : d; }
   function _albumPassesFilters(a, filters) {
     const n = a.name || '';
+    // Nur Neuerscheinungen (v2.0.0, Playlist für unterwegs): erschienen am/nach releasedAfter (JJJJ-MM-TT)
+    if (filters.releasedAfter && _releaseEnd(a.release_date) < filters.releasedAfter) return false;
     if (filters.noLive && (RE_LIVE_ALBUM.test(n) || a.album_type === 'live')) return false;
     if (filters.noCommentary && RE_COMMENTARY.test(n)) return false;
     if (filters.yearFrom || filters.yearTo) {
@@ -751,6 +755,31 @@ const SpotifyAPI = (() => {
 
   async function getArtistAlbumsFull(artistId) { return _getCachedAlbums(artistId); }
 
+  // Wie viel Neues gibt die Liste noch her? (v2.0.0, Playlist für unterwegs) — nur aus dem Cache,
+  // ohne Anfragen. Songs zählen einmal pro Name und Künstler (wie die Song-Sperre); ausgeschlossene
+  // (Song-Gedächtnis) fallen weg. Nicht geladene Alben zählen mit total_tracks (geschätzt).
+  // → { songs, exhausted, unknown, approx }
+  function estimateNewSongs(artistIds, { exclude = null, filters = {}, blacklist = new Set() } = {}) {
+    let songs = 0, exhausted = 0, unknown = 0, approx = false;
+    for (const id of artistIds) {
+      const c = _albumCache.get(id);
+      if (!c) { unknown++; continue; }
+      const keys = new Set(), excludedKeys = new Set();
+      let guessed = 0;
+      for (const a of c.albums.filter(a => _albumPassesFilters(a, filters))) {
+        const t = _trackCache.get(a.id);
+        if (!t) { guessed += Math.max(0, a.total_tracks || 0); continue; }
+        for (const x of t.tracks) if (exclude?.has(x.id)) excludedKeys.add(_keyOfTrack(x));
+        for (const x of _applyFilters(t.tracks, filters, blacklist)) keys.add(_keyOfTrack(x));
+      }
+      let n = [...keys].filter(k => !excludedKeys.has(k)).length;
+      if (guessed) { approx = true; n += guessed; }
+      if (!n) exhausted++;
+      songs += n;
+    }
+    return { songs, exhausted, unknown, approx };
+  }
+
   // Einzelnes Album aus der Liste. played = Song-Sperre des Album-Artists: Songs, die
   // schon gespielt wurden (auch als Single/auf anderem Album), werden übersprungen,
   // solange das Album noch andere hat. artistId wird mitgegeben, damit die App sperrt.
@@ -823,6 +852,11 @@ const SpotifyAPI = (() => {
     }
   }
 
+  // Eigenes Cover (v2.0.0): JPEG als Base64, max. 256 KB, Scope ugc-image-upload
+  async function uploadPlaylistCover(id, base64Jpeg) {
+    await _fetch(`/playlists/${_sid(id)}/images`, { method: 'PUT', body: base64Jpeg, headers: { 'Content-Type': 'image/jpeg' } });
+  }
+
   // Songs anhängen (v1.12.0, „Bestehende erweitern"), höchstens 100 pro Anfrage
   async function appendPlaylistItems(id, uris) {
     for (let i = 0; i < uris.length; i += 100) {
@@ -889,14 +923,14 @@ const SpotifyAPI = (() => {
     getDevices, playTrack, setVolume, seek, transferPlayback, setRepeat,
     getRandomTrack, getArtistAlbumsFull, getRandomTrackFromAlbum,
     getAlbumTracks, getArtistTrackStatus, createPlaylist,
-    replacePlaylistItems, appendPlaylistItems, updatePlaylistDetails, savePlaylistToLibrary,
+    replacePlaylistItems, appendPlaylistItems, updatePlaylistDetails, savePlaylistToLibrary, uploadPlaylistCover,
     startServerGrant, takeServerGrantCallback,
     getRandomTrackByGenre, getAvailableGenres,
     setServerCacheUrl, loadServerCache, loadServerTrackCache, syncFetch,
     failureCount: () => _failures,
     adoptRateLimit,
     // Wie lange noch gesperrt (Rate-Limit oder Kontingent irgendeiner Gruppe), in ms
-    canUseArtist, canUseAlbum, canUseGenre,
+    canUseArtist, canUseAlbum, canUseGenre, estimateNewSongs,
     rateLimitedFor: () => Math.max(0, _blockedUntil - Date.now(), ...[..._quota.values()].map(q => q.until - Date.now())),
     quotaBlocked: () => [..._quota.values()].some(q => q.until > Date.now()),
   };

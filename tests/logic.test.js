@@ -411,6 +411,28 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
       `gezogen ${[...picks].sort()}, alles ausgeschlossen → ${none?.id ?? null}, aus Album AL2 ${[...fromAlbum]}`);
   }
 
+  // L29 — „Noch ca. X neue Songs“ (v2.0.0): gemerkte Songs samt Versionen zählen nicht, nicht geladene Alben
+  //        werden mit ihrer Songzahl geschätzt (approx), ausgeschöpfte Künstler gezählt, „nur Neues“ (releasedAfter)
+  {
+    const { api } = makeApi([
+      [/\/artists\/A1\/albums/, () => resp(200, { items: [album('AL1', 'Erstes', 2), album('AL2', 'Best Of', 2), album('AL3', 'Neu', 5, 'album', '2026')] })],
+      [/\/artists\/A3\/albums/, () => resp(200, { items: [album('AL9', 'Einzig', 1)] })],
+      [/\/albums\/AL1\/tracks/, () => resp(200, { items: [track('T1', 'Song 1'), track('T2', 'Song 2')] })],
+      [/\/albums\/AL2\/tracks/, () => resp(200, { items: [track('T3', 'Song 1'), track('T4', 'Song 3')] })],
+      [/\/albums\/AL9\/tracks/, () => resp(200, { items: [track('T9', 'Song 9', 'A3')] })],
+    ]);
+    await api.getArtistAlbumsFull('A1'); await api.getArtistAlbumsFull('A3');
+    await api.getAlbumTracks('AL1', { id: 'AL1', name: 'Erstes' });
+    await api.getAlbumTracks('AL2', { id: 'AL2', name: 'Best Of' });
+    await api.getAlbumTracks('AL9', { id: 'AL9', name: 'Einzig' });
+    const ex = new Set(['T1', 'T2', 'T9']);
+    const all = api.estimateNewSongs(['A1', 'A2', 'A3'], { exclude: ex });
+    const recent = api.estimateNewSongs(['A1'], { exclude: ex, filters: { releasedAfter: '2025-06-01' } });
+    check('L29 Schätzung: 1 neuer Song (Version zählt nicht) + 5 geschätzt, A2 unbekannt, A3 ausgeschöpft; nur Neues → 5',
+      all.songs === 6 && all.approx && all.unknown === 1 && all.exhausted === 1 && recent.songs === 5,
+      `alle ${JSON.stringify(all)}, nur Neues ${JSON.stringify(recent)}`);
+  }
+
   // L11 — Login fragt die Playlist-Berechtigungen an
   {
     const { api, win } = makeApi([], { loggedIn: false });

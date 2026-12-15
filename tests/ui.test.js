@@ -590,7 +590,7 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     const back = await page.evaluate(() => ({ search: location.search, auth: localStorage.getItem('spotify_auth'), start: document.getElementById('lp-start').textContent,
       mode: document.getElementById('lp-mode').textContent, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }));
     check('U28 „Server verbinden": eigene Freigabe nur für Playlists, Code + Verifier an den Server, Browser-Login unverändert, Dialog wieder offen',
-      intro.local && /Server verbinden/.test(intro.mode) && authUrl.searchParams.get('scope') === 'playlist-modify-private playlist-modify-public'
+      intro.local && /Server verbinden/.test(intro.mode) && authUrl.searchParams.get('scope') === 'playlist-modify-private playlist-modify-public user-read-recently-played ugc-image-upload'
         && /^srv/.test(authUrl.searchParams.get('state')) && srv.grantPost?.code === 'SRVCODE1234567' && srv.grantPost.codeVerifier?.length >= 43
         && back.search === '' && back.auth === authBefore && /Server mit Spotify verbunden/.test(back.toast) && back.start === 'Erstellen' && /NAS/.test(back.mode),
       `Intro: „${intro.mode.slice(0, 40)}…", Browser-Button ${intro.local}; Scope ${authUrl.searchParams.get('scope')}; an Server: ${srv.grantPost ? 'Code ' + srv.grantPost.code + ', Verifier ' + srv.grantPost.codeVerifier?.length + ' Zeichen' : '—'}; zurück: URL „${back.search}", Login gleich ${back.auth === authBefore}, Button „${back.start}", Toast „${back.toast}"`);
@@ -675,11 +675,73 @@ async function setupPage(context, { preloadAuth = true } = {}) {
       await page.click('#lp-cancel').catch(() => {});
       await page.waitForTimeout(300);
       check('U37 Dialog: aktualisieren/erweitern/neu, „Gemerkt: 42 Songs“, Zurücksetzen erst beim 2. Klick, „Erweitern“ schickt mode append',
-        intro.options === 'update,extend,new' && /^Gemerkt: 42 Songs aus früheren Playlists/.test(intro.memory)
+        intro.options === 'update,extend,roll,new' && /^Gemerkt: 42 Songs aus früheren Playlists/.test(intro.memory)
           && ext.btn === 'Erweitern' && /werden 250 neue Songs angehängt/.test(ext.target)
           && armed.text === 'Wirklich zurücksetzen?' && armed.deletes === 0 && srv.mem.deletes === 1 && afterReset.hidden && /Gedächtnis der Liste zurückgesetzt/.test(afterReset.toast)
           && posted?.mode === 'append' && !!posted.list?.playlistId,
         `Optionen ${intro.options}, Gedächtnis „${intro.memory}", Erweitern: Button „${ext.btn}", Ziel „${ext.target}"; Reset: 1. Klick „${armed.text}" (${armed.deletes} DELETE), danach ${srv.mem.deletes} DELETE, Zeile weg ${afterReset.hidden}, Toast „${afterReset.toast}"; gesendet mode ${posted?.mode}, playlistId ${posted?.list?.playlistId}`);
+    }
+
+    // U41 v2.0.0: „Rollierend“ (nur Server) schickt mode roll + Größe 50, Cover als JPEG; Wochenmix speichern/löschen
+    //     per PUT/DELETE /api/playlist-schedule; fehlende Rechte → Hinweis „Server neu verbinden“
+    {
+      srv.grant = { connected: true, user: 'kampfmade', missingScopes: ['ugc-image-upload'] };
+      srv.sched = { puts: [], deletes: 0 };
+      await page.route(`${SYNC}/api/playlist-schedule**`, route => {
+        const m = route.request().method();
+        if (m === 'PUT') { const b = JSON.parse(route.request().postData()); srv.sched.puts.push(b); return fulfill(route, 200, { schedule: { ...b, nextRun: Date.now() + 86400000 } }); }
+        if (m === 'DELETE') { srv.sched.deletes++; return fulfill(route, 200, { success: true }); }
+        return fulfill(route, 200, { schedules: [] });
+      });
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await page.click('#list-options-btn');
+      await page.click('#list-playlist-btn');
+      await page.waitForFunction(() => !document.getElementById('lp-schedule').classList.contains('hidden'), null, { timeout: 5000 }).catch(() => {});
+      const vis = await page.evaluate(() => ({ roll: !document.getElementById('lp-choice-roll').classList.contains('hidden'),
+        sched: !document.getElementById('lp-schedule').classList.contains('hidden'), scopes: !document.getElementById('lp-scopes').classList.contains('hidden') }));
+      await page.click('input[name="lp-target"][value="roll"]');
+      const roll = await page.evaluate(() => ({ btn: document.getElementById('lp-start').textContent, target: document.getElementById('lp-target').textContent,
+        sizeHidden: document.getElementById('lp-size-row').classList.contains('hidden'), rollShown: !document.getElementById('lp-roll-row').classList.contains('hidden') }));
+      await page.selectOption('#lp-sched-day', '5');
+      await page.check('#lp-sched-on');
+      await page.waitForFunction(() => /Nächster Lauf/.test(document.getElementById('lp-sched-info').textContent), null, { timeout: 3000 }).catch(() => {});
+      const info = await page.textContent('#lp-sched-info');
+      await page.uncheck('#lp-sched-on');
+      await page.waitForTimeout(300);
+      const postReq = page.waitForRequest(r => r.url().endsWith('/api/playlist-job') && r.method() === 'POST', { timeout: 8000 }).catch(() => null);
+      await page.click('#lp-start');
+      const pr = await postReq;
+      const posted = pr ? JSON.parse(pr.postData() || '{}') : null;
+      await page.waitForFunction(() => !document.getElementById('lp-min').classList.contains('hidden'), null, { timeout: 5000 }).catch(() => {});
+      await page.click('#lp-cancel').catch(() => {});
+      await page.waitForTimeout(300);
+      const put = srv.sched.puts[0] || {};
+      const jpeg = typeof posted?.cover === 'string' && Buffer.from(posted.cover.slice(0, 8), 'base64')[0] === 0xFF && posted.cover.length < 350000;
+      check('U41 Rollierend schickt mode roll/50 + JPEG-Cover; Wochenmix PUT (Fr, roll, Zeitzone) + DELETE; Hinweis bei fehlenden Rechten',
+        vis.roll && vis.sched && vis.scopes && roll.btn === 'Auffrischen' && /50 Songs ausgetauscht/.test(roll.target) && roll.sizeHidden && roll.rollShown
+          && put.weekday === 5 && put.mode === 'roll' && put.size === 50 && !!put.tz && /Nächster Lauf/.test(info) && srv.sched.deletes === 1
+          && posted?.mode === 'roll' && posted.size === 50 && jpeg,
+        `sichtbar ${JSON.stringify(vis)}, rollierend ${JSON.stringify(roll)}, PUT ${JSON.stringify({ weekday: put.weekday, mode: put.mode, size: put.size, tz: put.tz })}, Info „${info}", DELETE ${srv.sched.deletes}; gesendet mode ${posted?.mode}, size ${posted?.size}, Cover JPEG ${jpeg} (${posted?.cover?.length} Zeichen)`);
+      srv.grant = { connected: true, user: 'kampfmade' };
+    }
+
+    // U42 v2.0.0: Unterwegs Gehörtes übernehmen — Statistik (remote) + Song-Sperre, danach DELETE ?until=
+    {
+      const plays = [{ trackId: 'RT1', name: 'Unterwegs 1', artistId: 'a1', artistName: 'Band', ts: Date.now() - 7200000, duration: 200000 },
+                     { trackId: 'RT2', name: 'Unterwegs 2', artistId: 'a1', artistName: 'Band', ts: Date.now() - 3600000, duration: 180000 }];
+      let ackUntil = null;
+      await page.route(`${SYNC}/api/remote-plays**`, route => {
+        if (route.request().method() === 'DELETE') { ackUntil = +new URL(route.request().url()).searchParams.get('until'); return fulfill(route, 200, { success: true }); }
+        return fulfill(route, 200, { plays: ackUntil ? [] : plays });
+      });
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      const n = await page.evaluate(() => importRemotePlays());
+      const st = await page.evaluate(() => ({ remote: State.stats.plays.filter(p => p.remote).map(p => p.trackId).join(),
+        hist: (State.artistTrackHistory.a1 || []).filter(id => id.startsWith('RT')).join(), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }));
+      const again = await page.evaluate(() => importRemotePlays());
+      check('U42 Unterwegs gehört: 2 Plays in Statistik + Song-Sperre, Toast, abgehakt bis zum letzten Zeitpunkt, kein Doppelimport',
+        n === 2 && st.remote === 'RT1,RT2' && st.hist === 'RT1,RT2' && /2 unterwegs gehörte Songs/.test(st.toast) && ackUntil === plays[1].ts && again === 0,
+        `übernommen ${n}, Statistik ${st.remote}, Sperre ${st.hist}, Toast „${st.toast}", until ${ackUntil}, zweiter Lauf ${again}`);
     }
 
     // U30 App neu geladen, während der Server noch arbeitet: Chip zeigt den Stand; Abbrechen bricht auf dem Server ab
