@@ -368,6 +368,23 @@ const repeats = uris => { let n = 0; uris.forEach((u, i) => { for (let k = 1; k 
       `vorher ${before.status}, bekannter Login ${known1.status}/${known2.status} (${asked}× gefragt), neuer Login ${freshBlocked.status} → nach der Sperre ${freshAfter.status}, /api/health ${JSON.stringify(health)}`);
   }
 
+  // J12 „Spotify trennen“ (v2.0.0): DELETE /api/user-data löscht Listen, Statistik, Blacklist, Verlauf,
+  //     Song-Gedächtnis, Job und den Server-Zugang
+  {
+    await req('POST', '/api/lists', { lists: [list('lx1', 'A')] });
+    await req('POST', '/api/playlist-memory', { listId: 'lx1', playlistId: 'PLX1', tracks: ['T1'], ids: ['T1'] });
+    const del = await req('DELETE', '/api/user-data');
+    const lists = (await req('GET', '/api/lists')).json;
+    const stats = (await req('GET', '/api/stats')).json;
+    const mem = (await req('GET', '/api/playlist-memory?listId=lx1')).json;
+    const grantSt = (await req('GET', '/api/spotify/grant')).json;
+    const job = (await req('GET', '/api/playlist-job')).json;
+    check('J12 Spotify trennen: alle Nutzerdaten und der Server-Zugang gelöscht',
+      del.status === 200 && Array.isArray(lists?.lists) && lists.lists.length === 0 && (stats?.plays || []).length === 0 && mem?.songs === 0
+        && grantSt?.connected === false && !fs.existsSync(F('spotify-grant.json')) && job?.job === null,
+      `DELETE ${del.status}, Listen ${lists?.lists?.length}, Plays ${(stats?.plays || []).length}, Gedächtnis ${mem?.songs}, Zugang ${JSON.stringify(grantSt)}, Job ${JSON.stringify(job?.job)}`);
+  }
+
   await stop();
   fakeServer.close();
   fs.rmSync(DIR, { recursive: true, force: true });

@@ -95,6 +95,7 @@ async function bootApp() {
   }
 
   initTheme();
+  initA11y();
   renderLists();
   renderArtistGrid();
   renderAlbumGrid();
@@ -149,13 +150,32 @@ function bindAllEvents() {
   // Links zu Spotify: Klick öffnet nur den Link, nicht zusätzlich die Karte/Zeile darunter
   document.addEventListener('click', e => { if (e.target.closest?.('a.sp-link, a.sp-has-link')) e.stopPropagation(); }, true);
 
-  // Logout
-  document.getElementById('logout-btn').addEventListener('click', () => {
+  // Konto: abmelden oder Spotify trennen + alle Daten löschen (v2.0.0)
+  const accountModal = document.getElementById('modal-account');
+  const doLogout = () => {
     SpotifyAPI.logout(); State.player?.disconnect();
     State.isPlaying = false;
     syncSilentAudio(false); // Medientasten-Anker stoppen, sonst „spielt" der Tab weiter
     if ('mediaSession' in navigator) { navigator.mediaSession.playbackState = 'none'; navigator.mediaSession.metadata = null; }
     showLoginScreen(); document.title = 'Music Shuffle';
+  };
+  document.getElementById('logout-btn').addEventListener('click', () => {
+    document.getElementById('account-user').textContent = I18N.t('account_user', { name: document.getElementById('user-name').textContent || '—' });
+    openModal(accountModal);
+  });
+  document.getElementById('account-close').addEventListener('click', () => closeModal(accountModal));
+  document.getElementById('account-logout').addEventListener('click', () => { closeModal(accountModal); doLogout(); });
+  document.getElementById('account-disconnect').addEventListener('click', async () => {
+    if (!confirm(I18N.t('account_disconnect_confirm'))) return;
+    if (Sync.url) {
+      const r = await SpotifyAPI.syncFetch('/api/user-data', { method: 'DELETE', baseUrl: Sync.url, raw: true, timeout: 10000 });
+      if (r.status !== 200) { showToast(I18N.t('account_disconnect_failed'), 'error'); return; }
+    }
+    closeModal(accountModal);
+    doLogout();
+    try { localStorage.clear(); sessionStorage.clear(); } catch {}
+    alert(I18N.t('account_disconnect_done'));
+    location.reload();
   });
 
   // Nav tabs

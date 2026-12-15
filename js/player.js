@@ -221,8 +221,8 @@ function renderNowPlaying(track) {
   document.getElementById('fs-art').src      = track.albumArt || '';
   document.getElementById('fs-track').textContent  = track.name;
   document.getElementById('fs-artist').textContent = track.artist;
-  document.getElementById('fs-bg').style.backgroundImage = cssUrl(track.albumArt);
   // Links zurück zu Spotify (Developer Policy)
+  document.getElementById('track-explicit')?.classList.toggle('hidden', track.explicit !== true);
   setSpotifyHref('track-name', 'track', track.id);
   setSpotifyHref('track-artist', 'artist', track.artistId);
   setSpotifyHref('track-album', 'album', track.albumId);
@@ -232,10 +232,11 @@ function renderNowPlaying(track) {
   document.title = `${track.name} · ${track.artist} — Music Shuffle`;
 }
 
+// Spotify Design Guidelines (v2.0.0): Cover nie weichzeichnen oder als Hintergrund verfremden —
+// erlaubt ist eine aus dem Cover gewonnene Farbe (Fallback #191414)
 function updateBackground(imageUrl) {
   if (!imageUrl) return;
   const bg = document.getElementById('bg-blur');
-  bg.style.backgroundImage = cssUrl(imageUrl);
   bg.classList.add('active');
   const img = new Image();
   img.crossOrigin = 'anonymous';
@@ -249,7 +250,9 @@ function updateBackground(imageUrl) {
       let r = 0, g = 0, b = 0;
       for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i+1]; b += d[i+2]; }
       const n = d.length / 4;
-      document.documentElement.style.setProperty('--accent-shadow', `rgba(${Math.round(r/n)},${Math.round(g/n)},${Math.round(b/n)},0.6)`);
+      const rgb = `${Math.round(r/n)},${Math.round(g/n)},${Math.round(b/n)}`;
+      document.documentElement.style.setProperty('--accent-shadow', `rgba(${rgb},0.6)`);
+      document.documentElement.style.setProperty('--cover-color', `rgb(${rgb})`);
     } catch {}
   };
   img.src = imageUrl;

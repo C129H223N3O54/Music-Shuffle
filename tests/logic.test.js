@@ -281,17 +281,17 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
       `1. Aufruf: ${n1} Anfragen, ${ms} ms → ${e1.status}; während Sperre: ${n2 - n1} Anfragen; nach Sperre: ${n3 - n2}; Fehler gezählt ${api.failureCount()}; Retry-After 1 h → ${h.calls.length} Anfrage, frei in ${Math.round((e4.retryAt - Date.now()) / 60000)} min`);
   }
 
-  // L24 — Cache (v1.11.0): Songlisten nach 30 Tagen, Album-Listen nach 7 Tagen neu fragen; ältere Einträge
-  //        bleiben, bis sie erfolgreich neu geladen sind (antwortet Spotify nicht, gilt der alte Stand)
+  // L24 — Cache (v2.0.0): Songlisten nach 21 Tagen, Album-Listen nach 7 Tagen neu fragen; scheitert das,
+  //        gilt der alte Stand als Reserve — aber höchstens 30 Tage (Spotify Developer Terms IV.3)
   {
     const DAY = 24 * 3600e3, now = Date.now();
     const tr = id => ({ id, name: id, uri: 'spotify:track:' + id, duration_ms: 1, artists: [{ id: 'A1', name: 'A' }] });
     const { api, calls } = makeApi([
       [/\/api\/tracks$/, () => resp(200, { cache: { W10: { ts: now - 10 * DAY, tracks: [tr('t10')] }, W31: { ts: now - 31 * DAY, tracks: [tr('t31')] },
-        W40: { ts: now - 40 * DAY, tracks: [tr('t40')] } } })],
+        W25: { ts: now - 25 * DAY, tracks: [tr('t25')] }, W40: { ts: now - 40 * DAY, tracks: [tr('t40')] } } })],
       [/\/api\/cache$/, () => resp(200, { cache: { ART2: { ts: now - 2 * DAY, albums: [{ id: 'X', name: 'X', total_tracks: 1 }] },
         ART8: { ts: now - 8 * DAY, albums: [{ id: 'Z', name: 'Z', total_tracks: 1 }] }, ART9: { ts: now - 9 * DAY, albums: [{ id: 'V', name: 'V', total_tracks: 1 }] } } })],
-      [/\/albums\/W40\/tracks/, () => resp(500, { error: { status: 500 } })],
+      [/\/albums\/W(25|40)\/tracks/, () => resp(500, { error: { status: 500 } })],
       [/\/albums\/\w+\/tracks/, () => resp(200, { items: [tr('neu')] })],
       [/\/artists\/ART8\/albums/, () => resp(200, { items: [{ id: 'Y', name: 'Y', album_type: 'album', total_tracks: 1, images: [] }] })],
       [/\/artists\/ART9\/albums/, () => resp(500, { error: { status: 500 } })],
@@ -305,16 +305,17 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
     const n1 = sp();
     const t31 = await api.getAlbumTracks('W31');
     const n2 = sp();
-    const t40 = await api.getAlbumTracks('W40');               // Auffrischen scheitert → alter Stand
+    const t25 = await api.getAlbumTracks('W25');               // 25 Tage, Auffrischen scheitert → alter Stand
+    const t40 = await api.getAlbumTracks('W40', { id: 'W40' }); // 40 Tage: gar nicht erst geladen → nichts
     const a2 = await api.getArtistAlbumsFull('ART2');          // 2 Tage: frisch
     const n3 = sp();
     const a8 = await api.getArtistAlbumsFull('ART8');          // 8 Tage: neu gefragt
     const a9 = await api.getArtistAlbumsFull('ART9');          // 9 Tage, Auffrischen scheitert → alter Stand
-    const t40again = await api.getAlbumTracks('W40');
-    check('L24 Cache: Songliste 10 Tage aus dem Cache, 31 Tage neu geladen; Album-Liste 2 Tage aus dem Cache, 8 Tage neu geladen; scheitert das Auffrischen, bleibt der alte Stand',
-      albumsLoaded === true && t10[0]?.id === 't10' && n1 === n0 && t31[0]?.id === 'neu' && n2 === n1 + 1 && t40[0]?.id === 't40' && t40again[0]?.id === 't40'
+    const t25again = await api.getAlbumTracks('W25');
+    check('L24 Cache: Songliste 10 Tage aus dem Cache, 31 Tage neu geladen; Album-Liste 2 Tage aus dem Cache, 8 Tage neu geladen; scheitert das Auffrischen, bleibt der alte Stand — höchstens 30 Tage',
+      albumsLoaded === true && t10[0]?.id === 't10' && n1 === n0 && t31[0]?.id === 'neu' && n2 === n1 + 1 && t25[0]?.id === 't25' && t25again[0]?.id === 't25' && t40.length === 0
         && a2.map(a => a.id).join() === 'X' && a8.map(a => a.id).join() === 'Y' && a9.map(a => a.id).join() === 'V',
-      `Songlisten: 10 Tage ${t10[0]?.id} (${n1 - n0} Anfr.), 31 Tage ${t31[0]?.id} (${n2 - n1} Anfr.), 40 Tage + Fehler ${t40[0]?.id}/${t40again[0]?.id}; Album-Listen: 2 Tage ${a2.map(a => a.id)}, 8 Tage ${a8.map(a => a.id)}, 9 Tage + Fehler ${a9.map(a => a.id)}`);
+      `Songlisten: 10 Tage ${t10[0]?.id} (${n1 - n0} Anfr.), 31 Tage ${t31[0]?.id} (${n2 - n1} Anfr.), 25 Tage + Fehler ${t25[0]?.id}/${t25again[0]?.id}, 40 Tage ${t40.length} Songs; Album-Listen: 2 Tage ${a2.map(a => a.id)}, 8 Tage ${a8.map(a => a.id)}, 9 Tage + Fehler ${a9.map(a => a.id)}`);
   }
 
   // L25 — Sperrende vom Server übernehmen (v1.9.1): bis dahin keine einzige Anfrage, Vergangenes

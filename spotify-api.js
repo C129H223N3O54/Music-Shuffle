@@ -23,11 +23,11 @@ const SpotifyAPI = (() => {
   // 24 h — kostete bis zu ~400 Anfragen am Tag), Songlisten pro Album nach 30 Tagen (ändern sich
   // praktisch nie).
   const CACHE_TTL       = 7 * DAY_MS;
-  const TRACK_CACHE_TTL = 30 * DAY_MS;
-  // Einträge bleiben, bis sie erfolgreich neu geladen sind — antwortet Spotify nicht (Kontingent,
-  // Sperre, offline), gilt der alte Stand weiter. Nur nie mehr Erneuertes (z. B. Künstler, die in
-  // keiner Liste mehr stehen) fällt nach einem Jahr raus, damit der Cache nicht endlos wächst.
-  const CACHE_KEEP = 365 * DAY_MS;
+  const TRACK_CACHE_TTL = 21 * DAY_MS;
+  // Spotify Developer Terms IV.3 (v2.0.0): Inhalte nicht dauerhaft speichern. Nach 7 bzw. 21 Tagen
+  // wird neu gefragt; antwortet Spotify nicht (Kontingent, Sperre, offline), gilt der alte Stand
+  // als Reserve weiter — aber höchstens 30 Tage nach dem Laden, dann wird er gelöscht.
+  const CACHE_KEEP = 30 * DAY_MS;
   const MIN_INTERVAL = 1000;
   const MAX_INTERVAL = 4000;   // nach 429 wird der Abstand bis hierhin gestreckt
   const RELAX_AFTER  = 120000; // ohne neues 429 danach schrittweise zurück auf MIN_INTERVAL
@@ -417,7 +417,7 @@ const SpotifyAPI = (() => {
   function _slimTrack(t) {
     return {
       id: t.id, name: t.name, uri: t.uri, duration_ms: t.duration_ms,
-      track_number: t.track_number, disc_number: t.disc_number,
+      track_number: t.track_number, disc_number: t.disc_number, explicit: t.explicit === true,
       artists: (t.artists || []).map(a => ({ id: a.id, name: a.name })),
       albumArt: t.albumArt || '',
       album: t.album ? { id: t.album.id, name: t.album.name, release_date: t.album.release_date,

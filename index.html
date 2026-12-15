@@ -77,7 +77,7 @@
           </button>
           <img id="user-avatar" src="" alt="" class="user-avatar hidden" />
           <span id="user-name" class="user-name"></span>
-          <button id="logout-btn" class="btn-icon" title="Abmelden" data-i18n-title="tip_logout">
+          <button id="logout-btn" class="btn-icon" title="Konto" data-i18n-title="tip_account" aria-label="Konto">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg>
           </button>
         </div>
@@ -427,11 +427,12 @@
           <div class="track-info">
             <div class="track-name-row">
               <h2 class="track-name"><a id="track-name" class="sp-text-link" target="_blank" rel="noopener noreferrer">—</a></h2>
+              <span id="track-explicit" class="explicit-badge hidden" data-i18n-title="tip_explicit" title="Explicit — nicht jugendfrei" aria-label="Explicit">E</span>
 
             </div>
             <p class="track-artist"><a id="track-artist" class="sp-text-link" target="_blank" rel="noopener noreferrer">—</a></p>
             <p class="track-album"><a id="track-album" class="sp-text-link" target="_blank" rel="noopener noreferrer">—</a></p>
-            <p class="sp-attrib"><span data-i18n="attrib_spotify">Musikdaten und Cover von</span> <a href="https://open.spotify.com" target="_blank" rel="noopener noreferrer">Spotify</a></p>
+            <p class="sp-attrib"><a href="https://open.spotify.com" target="_blank" rel="noopener noreferrer" class="sp-attrib-link"><span class="sp-logo" role="img" aria-label="Spotify"></span><span data-i18n="attrib_spotify">Musikdaten und Cover von Spotify</span></a></p>
           </div>
 
           <!-- Progress bar -->
@@ -512,6 +513,7 @@
       <div class="fs-info">
         <h1><a id="fs-track" class="sp-text-link" target="_blank" rel="noopener noreferrer"></a></h1>
         <p><a id="fs-artist" class="sp-text-link" target="_blank" rel="noopener noreferrer"></a></p>
+        <p class="sp-attrib"><a href="https://open.spotify.com" target="_blank" rel="noopener noreferrer" class="sp-attrib-link"><span class="sp-logo" role="img" aria-label="Spotify"></span><span data-i18n="attrib_spotify">Musikdaten und Cover von Spotify</span></a></p>
       </div>
       <div class="fs-controls">
         <button id="fs-prev" class="btn-icon btn-fs"><svg viewBox="0 0 24 24" fill="currentColor" width="28" height="28"><path d="M19 20L9 12l10-8v16zM5 4h2v16H5z"/></svg></button>
@@ -546,6 +548,26 @@
       <div class="modal-btns">
         <button class="btn-secondary" id="cancel-rename-list" data-i18n="btn_cancel">Abbrechen</button>
         <button class="btn-primary" id="confirm-rename-list" data-i18n="btn_save">Speichern</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Konto: abmelden / Spotify trennen + alle Daten löschen (Spotify Developer Terms V.8, v2.0.0) -->
+  <div id="modal-account" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="account-title">
+    <div class="modal">
+      <h3 id="account-title" data-i18n="account_title">Konto</h3>
+      <p class="modal-text" id="account-user"></p>
+      <p class="modal-text" data-i18n="account_logout_text">Abmelden beendet die Sitzung in diesem Browser. Listen, Statistik und Einstellungen bleiben erhalten.</p>
+      <div class="modal-btns">
+        <button class="btn-secondary" id="account-close" data-i18n="btn_close">Schließen</button>
+        <button class="btn-primary" id="account-logout" data-i18n="account_logout">Abmelden</button>
+      </div>
+      <hr class="modal-sep" />
+      <h4 data-i18n="account_disconnect_title">Spotify trennen und Daten löschen</h4>
+      <p class="modal-text" data-i18n="account_disconnect_text">Löscht alle Daten von Music Shuffle: Listen, Statistik, Verlauf, Blacklist, Song-Gedächtnis, Zeitpläne und den Spotify-Zugang des Servers — auf dem Server und in diesem Browser. Das lässt sich nicht rückgängig machen.</p>
+      <p class="modal-text"><span data-i18n="account_disconnect_spotify">Danach in deinem Spotify-Konto unter „Apps“ auch den Zugriff von Music Shuffle entfernen:</span> <a href="https://www.spotify.com/account/apps/" target="_blank" rel="noopener noreferrer">spotify.com/account/apps</a></p>
+      <div class="modal-btns">
+        <button class="btn-danger" id="account-disconnect" data-i18n="account_disconnect_btn">Trennen und alles löschen</button>
       </div>
     </div>
   </div>

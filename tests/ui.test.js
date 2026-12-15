@@ -513,7 +513,7 @@ async function setupPage(context, { preloadAuth = true } = {}) {
 
   // Logout stoppt den stummen Audio-Anker
   await page.evaluate(() => window.__emit({ paused: false }));
-  await page.click('#logout-btn');
+  await page.click('#logout-btn'); await page.click('#account-logout');
   await page.waitForTimeout(300);
   const silentAfterLogout = await page.evaluate(() => !!(_silentAudio && !_silentAudio.paused));
   check('U12 Nach Logout ist der stumme Audio-Loop gestoppt', !silentAfterLogout, `läuft noch: ${silentAfterLogout}`);
@@ -761,6 +761,58 @@ async function setupPage(context, { preloadAuth = true } = {}) {
       plays36 >= 1 && r36.queue > 0 && r36.qArtists === 'A1' && q1Req === 0 && !/Kontingent/.test(r36.toast),
       `Abspielen ${plays36}×, Queue ${r36.queue} (${r36.qArtists}), Anfragen für Q1 ${q1Req}, Toasts „${r36.toast}"`);
     QUOTA = false;
+
+    // U40 Spotify-Regeln (v2.0.0): Hintergrund ohne weichgezeichnetes Cover, Cover-Ecken 8 px, Aktionen der
+    //     Album-Kachel unter dem Cover statt darauf, Spotify-Icon bei der Kennzeichnung, Explicit-Hinweis
+    {
+      const r40 = await page.evaluate(() => {
+        const l = getActiveList();
+        l.albums = [{ id: 'AL1', name: 'Harlekin', artistId: 'A1', artistName: 'ROBSE', images: [], release_date: '2020-01-01' }];
+        renderAlbumGrid();
+        renderNowPlaying({ ...State.currentTrack, explicit: true });
+        const cs = id => getComputedStyle(document.getElementById(id));
+        const img = document.querySelector('.album-card .album-card-img').getBoundingClientRect();
+        const link = document.querySelector('.album-card .card-sp')?.getBoundingClientRect();
+        const row = createTrackItem({ id: 'T9', name: 'Song', artist: 'X', explicit: true }, 1);
+        const logo = document.querySelector('#now-playing .sp-logo');
+        return {
+          bgImage: cs('bg-blur').backgroundImage, bgFilter: cs('bg-blur').filter, fsImage: cs('fs-bg').backgroundImage, fsFilter: cs('fs-bg').filter,
+          radius: cs('album-art').borderTopLeftRadius, artAnim: cs('album-art').animationName,
+          linkBelowCover: !!link && link.top >= img.bottom - 1,
+          logo: !!logo && getComputedStyle(logo).width === '21px' && /spotify-icon\.svg/.test(getComputedStyle(logo).maskImage || getComputedStyle(logo).webkitMaskImage),
+          explicitNow: !document.getElementById('track-explicit').classList.contains('hidden'),
+          explicitRow: !!row.querySelector('.explicit-badge'),
+        };
+      });
+      check('U40 Spotify-Regeln: kein weichgezeichnetes Cover, Ecken 8 px, keine Animation, Kachel-Aktionen unter dem Cover, Spotify-Icon, Explicit-Hinweis',
+        !/url\(/.test(r40.bgImage) && r40.bgFilter === 'none' && !/url\(/.test(r40.fsImage) && r40.fsFilter === 'none' && r40.radius === '8px' && r40.artAnim === 'none'
+          && r40.linkBelowCover && r40.logo && r40.explicitNow && r40.explicitRow,
+        JSON.stringify(r40));
+    }
+
+    // U39 Konto-Dialog (v2.0.0): Fokus springt hinein und bleibt drin; „Trennen und alles löschen“ löscht auf dem
+    //     Server (DELETE /api/user-data) und im Browser, meldet ab
+    {
+      let deleted = 0;
+      await page.route(`${SYNC}/api/user-data`, route => { if (route.request().method() === 'DELETE') deleted++; return fulfill(route, 200, { success: true }); });
+      page.on('dialog', d => d.accept().catch(() => {}));
+      await page.click('#logout-btn');
+      await page.waitForTimeout(200);
+      const focus = [];
+      for (let i = 0; i < 8; i++) { focus.push(await page.evaluate(() => !!document.activeElement?.closest('#modal-account'))); await page.keyboard.press('Tab'); }
+      await page.evaluate(() => localStorage.setItem('as_test_marker', '1'));
+      const msgs = [];
+      page.on('dialog', d => msgs.push(d.message()));
+      const nav = page.waitForNavigation({ timeout: 8000 }).catch(() => null);
+      await page.click('#account-disconnect');
+      await nav;
+      await page.waitForTimeout(500);
+      // Das Testgerüst meldet beim Neuladen wieder an — die Markierung zeigt, ob vorher alles gelöscht wurde
+      const after = await page.evaluate(() => ({ marker: localStorage.getItem('as_test_marker') }));
+      check('U39 Konto: Fokus bleibt im Dialog, Trennen löscht Server- und Browserdaten, meldet ab und nennt spotify.com/account/apps',
+        focus.every(Boolean) && deleted === 1 && after.marker === null && msgs.length === 2 && /spotify\.com\/account\/apps/.test(msgs[1]),
+        `Fokus im Dialog ${focus.map(f => f ? '✓' : '✗').join('')}, DELETE ${deleted}×, Markierung danach ${after.marker}, Meldungen ${JSON.stringify(msgs)}`);
+    }
     await context.close();
   }
 

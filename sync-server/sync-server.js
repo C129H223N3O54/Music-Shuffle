@@ -85,9 +85,9 @@ const JOB_MIN_INTERVAL  = Number(process.env.JOB_MIN_INTERVAL_MS) >= 0 && proces
 const AUTH_TTL = Number(process.env.AUTH_TTL_MS) > 0 ? Number(process.env.AUTH_TTL_MS) : 10 * 60000;
 const AUTH_ENABLED    = ALLOWED_USERS.length > 0;
 
-// Album- und Songlisten bleiben, bis die App sie erfolgreich neu geladen hat (v1.11.0; sie fragt nach
-// 7 bzw. 30 Tagen neu). Nur nie mehr Erneuertes fällt nach einem Jahr raus — wie im Client (CACHE_KEEP).
-const CACHE_KEEP    = 365 * 24 * 60 * 60 * 1000;
+// Album- und Songlisten höchstens 30 Tage (Spotify Developer Terms IV.3, v2.0.0: Inhalte nicht dauerhaft
+// speichern). Die App fragt nach 7 bzw. 21 Tagen neu; scheitert das, gilt der alte Stand bis Tag 30.
+const CACHE_KEEP    = 30 * 24 * 60 * 60 * 1000;
 const GZIP_MIN      = 16 * 1024;             // größere JSON-Antworten (v.a. /api/tracks) komprimiert senden
 const MAX_BODY      = 20 * 1024 * 1024;      // 20 MB
 const CACHE_FLUSH_MS = 2000;                 // Cache-Schreibvorgänge bündeln
@@ -140,7 +140,7 @@ function slimTrack(t) {
   if (!t || typeof t !== 'object') return t;
   return {
     id: t.id, name: t.name, uri: t.uri, duration_ms: t.duration_ms,
-    track_number: t.track_number, disc_number: t.disc_number,
+    track_number: t.track_number, disc_number: t.disc_number, explicit: t.explicit === true,
     artists: (t.artists || []).map(a => ({ id: a?.id, name: a?.name })),
     albumArt: t.albumArt || '',
     album: t.album ? { id: t.album.id, name: t.album.name, release_date: t.album.release_date,
@@ -199,6 +199,9 @@ const trackCache = createCacheStore(TRACKS_FILE, 'tracks', slimTrack, CACHE_KEEP
 const grant = createGrantStore({ file: GRANT_FILE, tokenUrl: SPOTIFY_TOKEN_URL, meUrl: SPOTIFY_ME_URL, allowedUsers: ALLOWED_USERS });
 // Song-Gedächtnis der Playlist für unterwegs (v1.12.0): Songs früherer Playlists pro Liste
 const memory = createPlaylistMemory(MEMORY_FILE);
+// Weitere Nutzerdaten, die „Spotify trennen" mitlöschen muss (v2.0.0, ergänzt von späteren Funktionen)
+const userExtraFiles = [];
+function clearUserExtras() { for (const f of userExtraFiles) { try { fs.rmSync(f, { force: true }); } catch {} } }
 const jobs = createPlaylistJobs({
   file: JOB_FILE, webDir: WEB_DIR || path.join(__dirname, '..'), grant, albumCache, trackCache, memory,
   apiBase: SPOTIFY_API_URL, minIntervalMs: JOB_MIN_INTERVAL,
@@ -525,6 +528,19 @@ const server = http.createServer(async (req, res) => {
       }
       // läuft → abbrechen, fertig → als gesehen abhaken
       if (req.method === 'DELETE') return sendJSON(req, res, 200, jobs.cancel());
+    }
+
+    // ── Spotify trennen: alle Nutzerdaten löschen (Spotify Developer Terms V.8 / Policy, v2.0.0).
+    //    Listen, Statistik, Blacklist, Verlauf, Song-Gedächtnis, Zeitpläne, Job, Server-Zugang.
+    //    Album-/Songlisten-Cache sind keine Nutzerdaten (verfallen ohnehin nach 30 Tagen).
+    if (pathname === '/api/user-data' && req.method === 'DELETE') {
+      jobs.clear();
+      grant.remove();
+      memory.resetAll();
+      clearUserExtras();
+      const ok = saveData({ lists: [] }) && saveStats({ plays: [], shuffles: 0 }) && saveBlacklist({ blacklist: [] }) && saveHistory({ history: {} });
+      console.warn(`[Sync] Spotify getrennt — alle Nutzerdaten gelöscht (${auth.user || 'ohne Anmeldung'})`);
+      return sendJSON(req, res, ok ? 200 : 500, ok ? { success: true } : { error: 'Löschen fehlgeschlagen' });
     }
 
     // ── Song-Gedächtnis der Playlist für unterwegs (v1.12.0)

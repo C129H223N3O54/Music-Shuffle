@@ -109,6 +109,7 @@ function createPlaylistMemory(file, log = console) {
       if (d.lists[listId]) { delete d.lists[listId]; save(); }
       return true;
     },
+    resetAll() { data = { lists: {}, playlists: {} }; save(); return true; },
   };
 }
 
@@ -414,7 +415,14 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
   // Beim Herunterfahren: letzten Stand sichern (der Job läuft nach dem Start weiter)
   function stop() { persistNow(); }
 
-  return { status, start, cancel, resume, stop, active };
+  // „Spotify trennen" (v2.0.0): laufenden Job abbrechen und alles darüber vergessen
+  function clear() {
+    if (active()) runtime?.abort.abort();
+    job = null;
+    persistNow();
+  }
+
+  return { status, start, cancel, resume, stop, active, clear };
 }
 
 module.exports = { createPlaylistJobs, createPlaylistMemory, validateInput };

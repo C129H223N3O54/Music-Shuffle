@@ -27,6 +27,7 @@ const STATIC_ASSETS = [
   '/music-shuffle/spotify-api.js',
   '/music-shuffle/manifest.json',
   '/music-shuffle/favicon.svg',
+  '/music-shuffle/icons/brand/spotify-icon.svg',
   '/music-shuffle/favicon.ico',
   '/music-shuffle/icons/icon-192.png',
   '/music-shuffle/icons/icon-512.png',
