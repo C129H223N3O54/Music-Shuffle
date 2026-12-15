@@ -42,7 +42,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const { createGrantStore } = require('./spotify-grant');
-const { createPlaylistJobs } = require('./playlist-job');
+const { createPlaylistJobs, createPlaylistMemory } = require('./playlist-job');
 
 const PORT = process.env.PORT || 3001;
 const DATA_DIR        = process.env.DATA_DIR        || '/data';
@@ -55,6 +55,7 @@ const HISTORY_FILE    = process.env.HISTORY_FILE    || path.join(DATA_DIR, 'trac
 const CONFIG_FILE     = process.env.CONFIG_FILE     || path.join(DATA_DIR, 'config.js');
 const GRANT_FILE      = process.env.GRANT_FILE      || path.join(DATA_DIR, 'spotify-grant.json');
 const JOB_FILE        = process.env.JOB_FILE        || path.join(DATA_DIR, 'playlist-job.json');
+const MEMORY_FILE     = process.env.MEMORY_FILE     || path.join(DATA_DIR, 'playlist-memory.json');
 
 // Web-App (optional): Ordner mit index.html, js/, icons/ … — im Container /app/web
 const WEB_DIR  = process.env.WEB_DIR ? path.resolve(process.env.WEB_DIR) : null;
@@ -196,8 +197,10 @@ const trackCache = createCacheStore(TRACKS_FILE, 'tracks', slimTrack, CACHE_KEEP
 
 // ── PLAYLIST FÜR UNTERWEGS AUF DEM SERVER (v1.9.0) ───────
 const grant = createGrantStore({ file: GRANT_FILE, tokenUrl: SPOTIFY_TOKEN_URL, meUrl: SPOTIFY_ME_URL, allowedUsers: ALLOWED_USERS });
+// Song-Gedächtnis der Playlist für unterwegs (v1.12.0): Songs früherer Playlists pro Liste
+const memory = createPlaylistMemory(MEMORY_FILE);
 const jobs = createPlaylistJobs({
-  file: JOB_FILE, webDir: WEB_DIR || path.join(__dirname, '..'), grant, albumCache, trackCache,
+  file: JOB_FILE, webDir: WEB_DIR || path.join(__dirname, '..'), grant, albumCache, trackCache, memory,
   apiBase: SPOTIFY_API_URL, minIntervalMs: JOB_MIN_INTERVAL,
   // Neue Playlist gleich in lists.json vermerken (mit Nummer im Namen, v1.11.0) — alle Geräte bekommen sie beim nächsten Sync
   setListPlaylistId(listId, playlistId, { playlistNo = null, playlistSeq = null } = {}) {
@@ -380,8 +383,8 @@ function serveStatic(req, res, pathname) {
 
 // ── SERVER ────────────────────────────────────────────────
 const server = http.createServer(async (req, res) => {
-  let pathname;
-  try { pathname = new URL(req.url, 'http://localhost').pathname; }
+  let pathname, query;
+  try { ({ pathname, searchParams: query } = new URL(req.url, 'http://localhost')); }
   catch { res.writeHead(400, SECURITY_HEADERS); res.end(); return; } // kaputte URL darf den Server nicht abschießen
 
   // ── Web-App (alles außer /api/) ─────────────────────────
@@ -522,6 +525,27 @@ const server = http.createServer(async (req, res) => {
       }
       // läuft → abbrechen, fertig → als gesehen abhaken
       if (req.method === 'DELETE') return sendJSON(req, res, 200, jobs.cancel());
+    }
+
+    // ── Song-Gedächtnis der Playlist für unterwegs (v1.12.0)
+    //    GET ?listId=…[&playlistId=…] → { songs, ids, playlistIds }; POST { listId, playlistId, tracks, ids, append }
+    //    (Playlist im Browser erzeugt); DELETE ?listId=… → „Gedächtnis zurücksetzen"
+    if (pathname === '/api/playlist-memory') {
+      const listId = query.get('listId') || '';
+      if (req.method === 'GET') {
+        if (!listId || listId.length > 64) return sendJSON(req, res, 400, { error: 'listId fehlt' });
+        return sendJSON(req, res, 200, { listId, ...memory.get(listId, query.get('playlistId')) });
+      }
+      if (req.method === 'POST') {
+        const b = await readBody(req);
+        const ok = memory.record(b.listId, b.playlistId, { tracks: b.tracks, all: b.ids }, { append: b.append === true });
+        return sendJSON(req, res, ok ? 200 : 400, ok ? { success: true, songs: memory.get(b.listId).songs } : { error: 'listId fehlt' });
+      }
+      if (req.method === 'DELETE') {
+        if (!listId || listId.length > 64) return sendJSON(req, res, 400, { error: 'listId fehlt' });
+        memory.reset(listId);
+        return sendJSON(req, res, 200, { success: true, songs: 0 });
+      }
     }
 
     // ── Blacklist

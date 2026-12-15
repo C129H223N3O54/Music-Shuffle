@@ -144,8 +144,11 @@ function _inFlightIds() {
 // kein Song doppelt in der Playlist landet; State.artistTrackHistory bleibt unberührt.
 async function fetchTrackFor(source, list, ctx = null) {
   const filters   = list.filters || defaultFilters();
-  const blacklist = getBlacklistSet();
+  // Playlist für unterwegs (v1.12.0): Songs aus früheren Playlists der Liste ausschließen
+  const exclude   = ctx?.exclude?.size ? ctx.exclude : null;
+  let blacklist   = getBlacklistSet();
   if (source.type === 'genre') {
+    if (exclude) { blacklist = new Set(blacklist); exclude.forEach(id => blacklist.add(id)); }
     const track = await SpotifyAPI.getRandomTrackByGenre(source.data, filters, blacklist);
     return { track, artistName: track?.artists?.[0]?.name || '—', reason: '🎸 Genre' };
   }
@@ -153,12 +156,12 @@ async function fetchTrackFor(source, list, ctx = null) {
   const lockMap = ctx ? ctx.lock : State.artistTrackHistory;
   if (source.type === 'album') {
     const played = lock ? new Set(lockMap[source.data.artistId] || []) : new Set();
-    const track = await SpotifyAPI.getRandomTrackFromAlbum(source.data.id, source.data, blacklist, State.historyIds, State.onlyNew, played, filters);
+    const track = await SpotifyAPI.getRandomTrackFromAlbum(source.data.id, source.data, blacklist, State.historyIds, State.onlyNew, played, filters, exclude);
     return { track, artistName: source.data.artistName, reason: '💿 Album' };
   }
   const artist = source.data;
   const track = await SpotifyAPI.getRandomTrack(artist.id, filters, blacklist, State.historyIds, State.onlyNew,
-    lock ? lockMap : {}, filters.artistRepeatLimit, ctx ? ctx.inFlight : _inFlightIds());
+    lock ? lockMap : {}, filters.artistRepeatLimit, ctx ? ctx.inFlight : _inFlightIds(), exclude);
   const reason = State.roundRobin ? '🔁 Round Robin' : artist.favorite ? '⭐ Favorit' : State.smartShuffle ? '🧠 Smart' : '🎲 Zufall';
   return { track, artistName: artist.name, reason };
 }

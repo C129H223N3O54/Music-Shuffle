@@ -389,6 +389,27 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
       `AL1 ${first.length} Songs, abgelaufen+gesperrt: ${second?.id} (Künstler-Anfragen ${c2}), danach ${third?.id} (${c3}), nutzbar A1 ${usableA1} / A9 ${usableA9}, alles gespielt → ${lock.track?.id ?? null}, Sperre ${lock.hist}`);
   }
 
+  // L28 — Song-Gedächtnis der Playlist für unterwegs (v1.12.0): ausgeschlossen sind auch andere Versionen
+  //        desselben Songs; ist alles ausgeschlossen, kommt nichts (auch nicht nach Zurücksetzen der Sperre)
+  {
+    const { api } = makeApi([
+      [/\/artists\/A1\/albums/, () => resp(200, { items: [album('AL1', 'Erstes', 2), album('AL2', 'Best Of', 2)] })],
+      [/\/albums\/AL1\/tracks/, () => resp(200, { items: [track('T1', 'Song 1'), track('T2', 'Song 2')] })],
+      [/\/albums\/AL2\/tracks/, () => resp(200, { items: [track('T3', 'Song 1'), track('T4', 'Song 3')] })],
+    ]);
+    await api.getAlbumTracks('AL1', { id: 'AL1', name: 'Erstes' });
+    await api.getAlbumTracks('AL2', { id: 'AL2', name: 'Best Of' });
+    const picks = new Set();
+    for (let i = 0; i < 30; i++) { const t = await api.getRandomTrack('A1', {}, new Set(), new Set(), false, {}, 3, [], new Set(['T1'])); picks.add(t?.id); }
+    const hist = { A1: ['T2'] };
+    const none = await api.getRandomTrack('A1', {}, new Set(), new Set(), false, hist, 3, [], new Set(['T1', 'T2', 'T4']));
+    const fromAlbum = new Set();
+    for (let i = 0; i < 10; i++) fromAlbum.add((await api.getRandomTrackFromAlbum('AL2', { id: 'AL2', artistId: 'A1' }, new Set(), new Set(), false, new Set(), {}, new Set(['T1'])))?.id);
+    check('L28 Gedächtnis-Ausschluss: andere Version (T3 = „Song 1“) auch weg, alles ausgeschlossen → nichts; Album-Quelle ebenso',
+      [...picks].sort().join() === 'T2,T4' && none === null && [...fromAlbum].join() === 'T4',
+      `gezogen ${[...picks].sort()}, alles ausgeschlossen → ${none?.id ?? null}, aus Album AL2 ${[...fromAlbum]}`);
+  }
+
   // L11 — Login fragt die Playlist-Berechtigungen an
   {
     const { api, win } = makeApi([], { loggedIn: false });

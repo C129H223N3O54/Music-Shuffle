@@ -53,11 +53,67 @@ function validateInput(b) {
   const blacklist = Array.isArray(b.blacklist) ? b.blacklist.filter(isId).slice(0, 20000) : [];
   const lang = b.lang === 'en' ? 'en' : 'de';
   const market = typeof b.market === 'string' && /^[A-Z]{2}$/.test(b.market) ? b.market : 'DE';
-  return { list: b.list, size, settings, lock, blacklist, lang, market };
+  // append (v1.12.0): an die verknüpfte Playlist anhängen statt sie zu überschreiben
+  const mode = b.mode === 'append' && isId(b.list.playlistId) ? 'append' : 'replace';
+  return { list: b.list, size, settings, lock, blacklist, lang, market, mode };
+}
+
+// ── Song-Gedächtnis der Playlist für unterwegs (v1.12.0) ─────────────────────
+// Pro Liste: alle Songs (IDs inkl. anderer Versionen), die schon in einer Playlist dieser Liste
+// waren — die nächste bringt nur neue. Pro Playlist: was Music Shuffle hineingelegt hat (beim
+// Erweitern nie doppelt, auch nach „Gedächtnis zurücksetzen"). data/playlist-memory.json;
+// nur „Gedächtnis zurücksetzen" leert eine Liste.
+const MEMORY_MAX = 50000;
+function createPlaylistMemory(file, log = console) {
+  let data = null;
+  const load = () => {
+    if (data) return data;
+    try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { data = {}; }
+    if (!isPlainObject(data)) data = {};
+    if (!isPlainObject(data.lists)) data.lists = {};
+    if (!isPlainObject(data.playlists)) data.playlists = {};
+    return data;
+  };
+  const save = () => {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(data));
+      fs.renameSync(tmp, file);
+    } catch (err) { log.warn(`[Job] Song-Gedächtnis nicht gespeichert: ${err.message}`); }
+  };
+  const ids = v => (Array.isArray(v) ? v.filter(isId) : []);
+  const validList = id => typeof id === 'string' && id.length > 0 && id.length <= 64;
+  return {
+    get(listId, playlistId = null) {
+      const d = load(), l = d.lists[listId];
+      return { songs: l?.tracks?.length || 0, ids: l?.ids || [], playlistIds: (isId(playlistId) && d.playlists[playlistId]) || [] };
+    },
+    // tracks: Song-IDs (für die Anzahl), all: alle IDs inkl. Versionen (zum Ausschließen)
+    record(listId, playlistId, { tracks = [], all = [] } = {}, { append = false } = {}) {
+      if (!validList(listId)) return false;
+      const d = load();
+      const l = d.lists[listId] || (d.lists[listId] = { tracks: [], ids: [] });
+      l.tracks = [...new Set([...l.tracks, ...ids(tracks)])].slice(-MEMORY_MAX);
+      l.ids = [...new Set([...l.ids, ...ids(all), ...ids(tracks)])].slice(-MEMORY_MAX);
+      l.updatedAt = Date.now();
+      if (isId(playlistId)) {
+        const put = [...ids(all), ...ids(tracks)];
+        d.playlists[playlistId] = append ? [...new Set([...(d.playlists[playlistId] || []), ...put])].slice(-MEMORY_MAX) : [...new Set(put)];
+      }
+      save();
+      return true;
+    },
+    reset(listId) {
+      const d = load();
+      if (d.lists[listId]) { delete d.lists[listId]; save(); }
+      return true;
+    },
+  };
 }
 
 function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBase = APP_API,
-                              minIntervalMs = 4000, setListPlaylistId = null, log = console }) {
+                              minIntervalMs = 4000, setListPlaylistId = null, memory = null, log = console }) {
   // Quelltexte einmal laden; spotify-api.js mit Server-Tempo
   const patches = [
     ['const MIN_INTERVAL = 1000;', `const MIN_INTERVAL = ${Math.max(0, minIntervalMs)};`],
@@ -198,11 +254,11 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
         State.artistTrackHistory = inp.lock;
         return list;
       };
-      this.__build = function (list, size, resumeJson, signal, onProgress, onCheckpoint) {
+      this.__build = function (list, size, resumeJson, signal, onProgress, onCheckpoint, excludeJson) {
         return buildListPlaylistTracks(list, { size, signal, onProgress, onCheckpoint, patient: true,
-          resume: resumeJson ? JSON.parse(resumeJson) : null });
+          resume: resumeJson ? JSON.parse(resumeJson) : null, exclude: excludeJson ? JSON.parse(excludeJson) : null });
       };
-      this.__save = (list, uris) => saveListPlaylist(list, uris);
+      this.__save = (list, uris, append) => saveListPlaylist(list, uris, { append });
       this.__api = SpotifyAPI;
       // Neue Playlist sofort im Job vermerken (saveListPlaylist ruft LS.save() direkt nach
       // dem Anlegen) — sonst würde ein Neustart während des Befüllens eine zweite anlegen
@@ -265,17 +321,28 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
       await sb.__api.loadServerCache();
       await sb.__api.loadServerTrackCache();
 
+      // Song-Gedächtnis: Songs aus früheren Playlists der Liste (+ beim Erweitern alles, was schon
+      // in dieser Playlist steht) kommen nicht wieder (v1.12.0)
+      const append = j.mode === 'append';
+      const mem = memory ? memory.get(j.listId, append ? j.playlistId : null) : { ids: [], playlistIds: [] };
+      const exclude = [...new Set([...mem.ids, ...mem.playlistIds])];
+      j.excluded = mem.songs || 0;
+
       const tracks = await sb.__build(list, j.size, j.checkpoint ? JSON.stringify(j.checkpoint) : null, abort.signal,
         n => { j.n = n; j.updatedAt = Date.now(); persistSoon(); },
-        cp => { j.checkpoint = cp; persistSoon(); });
+        cp => { j.checkpoint = cp; persistSoon(); }, exclude.length ? JSON.stringify(exclude) : null);
       if (abort.signal.aborted) throw jobError('ABORTED');
       if (!tracks.length) throw jobError('NO_TRACKS', 'Keine passenden Songs gefunden');
 
       j.status = 'saving'; j.n = tracks.length; j.waitUntil = null; j.updatedAt = Date.now();
       j.checkpoint = JSON.parse(JSON.stringify(j.checkpoint || null));
       persistNow();
-      const pl = await sb.__save(list, tracks.map(t => t.uri));
+      const pl = await sb.__save(list, tracks.map(t => t.uri), append);
       if (abort.signal.aborted) throw jobError('ABORTED');
+      try {
+        memory?.record(j.listId, pl.id, { tracks: tracks.map(t => t.id), all: tracks.flatMap(t => [t.id, ...(t.variantIds || [])]) },
+          { append: !!pl.appended });
+      } catch (err) { log.warn('[Job] Song-Gedächtnis:', err.message); }
 
       Object.assign(j, {
         status: 'done', n: tracks.length, playlistId: pl.id, created: !!pl.created,
@@ -283,7 +350,7 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
         waitUntil: null, finishedAt: Date.now(), updatedAt: Date.now(), input: null, checkpoint: null,
       });
       try { setListPlaylistId?.(j.listId, pl.id, { playlistNo: j.playlistNo, playlistSeq: j.playlistSeq }); } catch (err) { log.warn('[Job] playlistId nicht in lists.json:', err.message); }
-      log.log(`[Job] Playlist „${j.listName}" fertig: ${tracks.length} Songs → ${pl.id} (${j.requests || 0} Anfragen an Spotify)`);
+      log.log(`[Job] Playlist „${j.listName}" ${pl.appended ? 'erweitert' : 'fertig'}: ${tracks.length} Songs → ${pl.id} (${j.requests || 0} Anfragen an Spotify${j.excluded ? `, ${j.excluded} gemerkte Songs ausgelassen` : ''})`);
     } catch (err) {
       if (abort.signal.aborted || j.status === 'cancelled' || err.code === 'ABORTED') {
         Object.assign(j, { status: 'cancelled', finishedAt: j.finishedAt || Date.now(), waitUntil: null, input: null, checkpoint: null });
@@ -312,6 +379,7 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
       n: 0, startedAt: Date.now(), updatedAt: Date.now(), waitUntil: null,
       playlistId: isId(input.list.playlistId) ? input.list.playlistId : null, url: null, created: null, fewer: false,
       playlistNo: posInt(input.list.playlistNo), playlistSeq: posInt(input.list.playlistSeq), // „… (2)" (v1.11.0)
+      mode: input.mode, excluded: 0, // erweitern + Song-Gedächtnis (v1.12.0)
       error: null, errorMessage: null, finishedAt: null, input, checkpoint: null,
     };
     persistNow();
@@ -349,4 +417,4 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
   return { status, start, cancel, resume, stop, active };
 }
 
-module.exports = { createPlaylistJobs, validateInput };
+module.exports = { createPlaylistJobs, createPlaylistMemory, validateInput };

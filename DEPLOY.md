@@ -35,6 +35,7 @@ Alles, was die Installation ausmacht, liegt in `/volume1/docker/music-shuffle/da
 | `.env` | `ALLOWED_USERS`, `ALLOWED_ORIGINS` (wer den Sync-Server nutzen darf) |
 | `spotify-grant.json` | Seit v1.9.0, nur nach „Server verbinden“: eigener Spotify-Zugang des Servers (Refresh-Token, nur Playlist-Rechte), Rechte `600`. **Vertraulich** — nicht weitergeben; Löschen = Server getrennt |
 | `playlist-job.json` | Seit v1.9.0: Stand der laufenden/letzten „Playlist für unterwegs“ (inkl. Zwischenstand für die Fortsetzung nach einem Neustart), darf gelöscht werden |
+| `playlist-memory.json` | Seit v1.12.0: Song-Gedächtnis der „Playlist für unterwegs“ — welche Songs pro Liste schon in einer Playlist waren (kommen nicht wieder) und was in jeder Playlist steckt (fürs Erweitern). Löschen = Gedächtnis aller Listen zurücksetzen (einzeln geht es im Dialog) |
 
 Die Login-Tokens der App liegen nur im Browser. Für die **Playlist für unterwegs auf der NAS** hat der Server seit v1.9.0 einen eigenen Zugang: In der App einmal „Server verbinden“ (Spotify fragt nach der Freigabe für Playlists). Spotify verlangt alle 6 Monate eine neue Freigabe — die App sagt Bescheid. Trennen: Datei `data/spotify-grant.json` löschen, oder in Spotify unter *Konto → Apps* den Zugriff entziehen.
 

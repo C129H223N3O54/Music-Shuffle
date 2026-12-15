@@ -375,6 +375,17 @@ async function setupPage(context, { preloadAuth = true } = {}) {
         `Auswahl ${JSON.stringify(fresh.choice)}, danach Button „${fresh.btn}", Ziel „${fresh.target}", ${c4.join(' | ')}, playlistId ${fresh.id}, Namen „${name2}" (${no2}) → „${name3}" → aktualisiert „${name3upd}", wieder geöffnet ${JSON.stringify(reopened)}`);
     }
 
+    // U38 „Bestehende erweitern“ im Browser: Songs werden angehängt (POST), nicht überschrieben; nur der Name wird gesetzt
+    {
+      const r6 = requests.length;
+      const res = await page.evaluate(() => saveListPlaylist(getActiveList(), ['spotify:track:x1', 'spotify:track:x2'], { append: true }));
+      const c6 = spotifyCalls(r6);
+      const det = requests.slice(r6).find(r => r.method === 'PUT' && /\/playlists\/\w+$/.test(r.url));
+      check('U38 Erweitern im Browser: POST an die verknüpfte Playlist, kein PUT der Songs, Beschreibung bleibt',
+        res.appended === true && res.created === false && /^POST \/playlists\/\w+\/items \| PUT \/playlists\/\w+ \| PUT \/me\/library/.test(c6.join(' | ')) && det && !('description' in JSON.parse(det.body)),
+        `${c6.join(' | ')}, Ergebnis ${JSON.stringify(res)}, Details ${det?.body}`);
+    }
+
     // U27 Im Hintergrund: Dialog weg, Chip zeigt Fortschritt, App bedienbar, Chip öffnet den Dialog wieder
     {
       SAVE_DELAY = 1500;
@@ -630,6 +641,45 @@ async function setupPage(context, { preloadAuth = true } = {}) {
         before35.shown && before35.checked === 'update' && before35.btn === 'Aktualisieren' && btn35 === 'Erstellen' && posted?.list?.id && !('playlistId' in posted.list)
           && posted.list.playlistNo === 2 && posted.list.playlistSeq === 2,
         `vorher ${JSON.stringify(before35)}, danach Button „${btn35}", gesendet: Liste ${posted?.list?.id}, playlistId ${posted?.list && 'playlistId' in posted.list ? posted.list.playlistId : '(keine)'}, Nummer ${posted?.list?.playlistNo}/${posted?.list?.playlistSeq}`);
+    }
+
+    // U37 Song-Gedächtnis + Erweitern (v1.12.0): drei Optionen, „Gemerkt: 42 Songs …“, Zurücksetzen erst beim
+    //     zweiten Klick (DELETE), „Bestehende erweitern“ schickt mode „append“ mit der verknüpften Playlist
+    {
+      srv.mem = { songs: 42, deletes: 0 };
+      await page.route(`${SYNC}/api/playlist-memory**`, route => {
+        if (route.request().method() === 'DELETE') { srv.mem.deletes++; srv.mem.songs = 0; return fulfill(route, 200, { success: true, songs: 0 }); }
+        return fulfill(route, 200, { songs: srv.mem.songs, ids: [], playlistIds: [] });
+      });
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await page.click('#list-options-btn');
+      await page.click('#list-playlist-btn');
+      await page.waitForFunction(() => { const b = document.getElementById('lp-start'); return !b.disabled && !document.getElementById('lp-memory').classList.contains('hidden'); }, null, { timeout: 5000 }).catch(() => {});
+      const intro = await page.evaluate(() => ({
+        options: [...document.querySelectorAll('input[name="lp-target"]')].map(r => r.value).join(),
+        memory: document.getElementById('lp-memory').classList.contains('hidden') ? '' : document.getElementById('lp-memory-text').textContent,
+      }));
+      await page.click('input[name="lp-target"][value="extend"]');
+      const ext = await page.evaluate(() => ({ btn: document.getElementById('lp-start').textContent, target: document.getElementById('lp-target').textContent }));
+      await page.click('#lp-memory-reset');
+      const armed = { text: await page.textContent('#lp-memory-reset'), deletes: srv.mem.deletes };
+      await page.click('#lp-memory-reset');
+      await page.waitForFunction(() => document.getElementById('lp-memory').classList.contains('hidden'), null, { timeout: 3000 }).catch(() => {});
+      const afterReset = await page.evaluate(() => ({ hidden: document.getElementById('lp-memory').classList.contains('hidden'),
+        toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }));
+      const postReq = page.waitForRequest(r => r.url().endsWith('/api/playlist-job') && r.method() === 'POST', { timeout: 8000 }).catch(() => null);
+      await page.click('#lp-start');
+      const pr = await postReq;
+      const posted = pr ? JSON.parse(pr.postData() || '{}') : null;
+      await page.waitForFunction(() => !document.getElementById('lp-min').classList.contains('hidden'), null, { timeout: 5000 }).catch(() => {});
+      await page.click('#lp-cancel').catch(() => {});
+      await page.waitForTimeout(300);
+      check('U37 Dialog: aktualisieren/erweitern/neu, „Gemerkt: 42 Songs“, Zurücksetzen erst beim 2. Klick, „Erweitern“ schickt mode append',
+        intro.options === 'update,extend,new' && /^Gemerkt: 42 Songs aus früheren Playlists/.test(intro.memory)
+          && ext.btn === 'Erweitern' && /werden 250 neue Songs angehängt/.test(ext.target)
+          && armed.text === 'Wirklich zurücksetzen?' && armed.deletes === 0 && srv.mem.deletes === 1 && afterReset.hidden && /Gedächtnis der Liste zurückgesetzt/.test(afterReset.toast)
+          && posted?.mode === 'append' && !!posted.list?.playlistId,
+        `Optionen ${intro.options}, Gedächtnis „${intro.memory}", Erweitern: Button „${ext.btn}", Ziel „${ext.target}"; Reset: 1. Klick „${armed.text}" (${armed.deletes} DELETE), danach ${srv.mem.deletes} DELETE, Zeile weg ${afterReset.hidden}, Toast „${afterReset.toast}"; gesendet mode ${posted?.mode}, playlistId ${posted?.list?.playlistId}`);
     }
 
     // U30 App neu geladen, während der Server noch arbeitet: Chip zeigt den Stand; Abbrechen bricht auf dem Server ab

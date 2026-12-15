@@ -19,14 +19,16 @@ const auth = { Authorization: `Bearer ${USER_TOKEN}` };
 
 // ── Nachgebautes Spotify ──────────────────────────────────────
 const CATALOG = {}; // artistId → [{ album, tracks }]
-for (const prefix of ['A', 'B', 'C', 'D', 'E', 'F']) {
+for (const prefix of ['A', 'B', 'C', 'D', 'E', 'F', 'G']) {
+  // G (J11, Song-Gedächtnis): nur 1 Album à 3 Songs pro Artist → 18 Songs, schnell ausgeschöpft
+  const albumsPer = prefix === 'G' ? 1 : 3, tracksPer = prefix === 'G' ? 3 : 10;
   for (let a = 0; a < 6; a++) {
     const artist = `${prefix}${a}`;
-    CATALOG[artist] = Array.from({ length: 3 }, (_, k) => {
+    CATALOG[artist] = Array.from({ length: albumsPer }, (_, k) => {
       const id = `${artist}AL${k}`;
       return {
-        album: { id, name: `Album ${k}`, album_type: 'album', release_date: '2020-01-01', total_tracks: 10, images: [] },
-        tracks: Array.from({ length: 10 }, (_, j) => ({ id: `${id}T${j}`, name: `${artist} Song ${k}-${j}`, uri: `spotify:track:${id}T${j}`,
+        album: { id, name: `Album ${k}`, album_type: 'album', release_date: '2020-01-01', total_tracks: tracksPer, images: [] },
+        tracks: Array.from({ length: tracksPer }, (_, j) => ({ id: `${id}T${j}`, name: `${artist} Song ${k}-${j}`, uri: `spotify:track:${id}T${j}`,
           duration_ms: 200000, track_number: j + 1, disc_number: 1, artists: [{ id: artist, name: `Artist ${artist}` }] })),
       };
     });
@@ -236,6 +238,42 @@ const repeats = uris => { let n = 0; uris.forEach((u, i) => { for (let k = 1; k 
         && sl?.playlistId === j.playlistId && sl.playlistId !== 'PLOLD' && sl.playlistNo === 2 && sl.playlistSeq === 2,
       `Status ${j?.status}, angelegt „${fake.created.slice(c0).join(', ')}", Job-Nummer ${j?.playlistNo}, lists.json ${JSON.stringify(sl && { playlistId: sl.playlistId, playlistNo: sl.playlistNo, playlistSeq: sl.playlistSeq })}`);
     await req('DELETE', '/api/playlist-job');
+  }
+
+  // J11 Song-Gedächtnis (v1.12.0): zweiter Durchgang bringt nur neue Songs; „erweitern“ hängt an (POST, kein PUT),
+  //     ausgeschöpfte Künstler fallen raus (weniger Songs, Grund „Gedächtnis“); GET/DELETE /api/playlist-memory
+  {
+    const run = async (body) => {
+      await req('POST', '/api/playlist-job', body);
+      return waitJob(x => x && !['running', 'waiting', 'saving'].includes(x.status), 30000);
+    };
+    const l = { ...list('lm1', 'G'), name: 'Liste M' };
+    const j1 = await run(jobBody(l, 8));
+    const pid = j1?.playlistId;
+    const p1 = [...(fake.playlists[pid] || [])];
+    await req('DELETE', '/api/playlist-job');
+    const j2 = await run(jobBody({ ...l, playlistId: pid }, 8));
+    const p2 = [...(fake.playlists[pid] || [])];
+    await req('DELETE', '/api/playlist-job');
+    const memMid = (await req('GET', '/api/playlist-memory?listId=lm1')).json;
+    const logStart = fake.log.length, srvStart = srvLog.length;
+    const j3 = await run({ ...jobBody({ ...l, playlistId: pid }, 8), mode: 'append' });
+    const p3 = [...(fake.playlists[pid] || [])];
+    const itemCalls = fake.log.slice(logStart).filter(e => e.path.startsWith(`/v1/playlists/${pid}/items`)).map(e => e.method);
+    const added = p3.slice(p2.length);
+    await req('DELETE', '/api/playlist-job');
+    const memEnd = (await req('GET', `/api/playlist-memory?listId=lm1&playlistId=${pid}`)).json;
+    const reset = await req('DELETE', '/api/playlist-memory?listId=lm1');
+    const memReset = (await req('GET', '/api/playlist-memory?listId=lm1')).json;
+    const overlap12 = p2.filter(u => p1.includes(u)).length;
+    const repeat3 = added.filter(u => p1.includes(u) || p2.includes(u)).length;
+    const extLine = (srvLog.slice(srvStart).match(/\[Job\] Playlist „Liste M" erweitert[^\n]*/) || [''])[0];
+    check('J11 Song-Gedächtnis: 2. Durchgang ohne Wiederholung, Erweitern hängt nur Neues an (POST), Ausgeschöpftes fällt raus, Gedächtnis zurücksetzbar',
+      j1?.status === 'done' && p1.length === 8 && j2?.status === 'done' && p2.length === 8 && overlap12 === 0 && memMid?.songs === 16
+        && j3?.status === 'done' && j3.mode === 'append' && j3.fewer && j3.excluded === 16 && added.length === 2 && repeat3 === 0 && p3.length === 10
+        && itemCalls.length && !itemCalls.includes('PUT') && /erweitert: 2 Songs .*16 gemerkte Songs ausgelassen/.test(extLine)
+        && memEnd?.songs === 18 && memEnd.playlistIds.length >= 10 && reset.status === 200 && memReset?.songs === 0,
+      `1.: ${p1.length}, 2.: ${p2.length} (gleich wie 1.: ${overlap12}), Gedächtnis ${memMid?.songs}; Erweitern: ${j3?.status}/${j3?.mode}, +${added.length} (Wiederholungen ${repeat3}), Playlist ${p3.length}, weniger ${j3?.fewer}, ausgelassen ${j3?.excluded}, Aufrufe ${itemCalls.join('/')}, Log „${extLine}"; danach ${memEnd?.songs} Songs, Reset ${reset.status} → ${memReset?.songs}`);
   }
 
   // J4 Token-Rotation: Spotify lehnt das Access-Token ab (401) → Server erneuert, speichert das NEUE

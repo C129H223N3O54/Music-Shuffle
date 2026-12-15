@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.12.0] — 2026-12-15 — Song Memory & Extend
+
+### Added
+- **Song memory for "Playlist to go"** — per list, the server remembers every song that was in one of the list's playlists (`data/playlist-memory.json`). The next playlist — update, create new or extend — only brings songs that weren't in any of them, other versions of the same song included. An artist without new songs drops out and the playlist is filled with the others; if the whole list has nothing new left, the playlist gets shorter ("Reset memory" lets the earlier songs back in).
+- **"Extend existing"** — third option next to "Update existing" and "Create new": appends 250 new songs to the linked playlist (`POST …/items`, never a song that is already in it). Only the name is refreshed, the description stays.
+- **Memory in the dialog** — "Remembered: 500 songs from earlier playlists of this list"; "Reset memory" (asks once more) clears it for this list.
+- API `GET/POST/DELETE /api/playlist-memory`; the server job reads and writes the memory itself, the browser mode via the API. Without a sync server there is no memory.
+
+### Tests
+- `L28` exclusion also hits other versions of a song; all excluded → nothing (song lock reset doesn't bring them back). `J11` second run without repeats, extend appends only new songs (POST, no PUT), exhausted artists drop out, memory reset. `U37` dialog: three options, memory line, reset only on the second click, "Extend" sends `mode: append`. `U38` extend in the browser appends instead of overwriting.
+
+---
+
 ## [1.11.0] — 2026-12-11 — Update or New Playlist
 
 ### Fixed

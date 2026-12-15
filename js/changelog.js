@@ -7,6 +7,19 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '1.12.0',
+    date: '2026-12-15',
+    label: { de: 'Song-Gedächtnis & Erweitern', en: 'Song Memory & Extend' },
+    added: {
+      de: ['Playlist für unterwegs merkt sich pro Liste, welche Songs schon in einer ihrer Playlists waren — die nächste bringt nur neue. Künstler ohne neue Songs fallen raus, die Playlist wird mit den anderen gefüllt',
+           'Neue Option „Bestehende erweitern“: hängt 250 neue Songs an die verknüpfte Playlist an',
+           'Der Dialog zeigt, wie viele Songs gemerkt sind; „Gedächtnis zurücksetzen“ lässt sie wieder zu'],
+      en: ['Playlist to go remembers per list which songs were already in one of its playlists — the next one only brings new ones. Artists without new songs drop out, the playlist is filled with the others',
+           'New option "Extend existing": appends 250 new songs to the linked playlist',
+           'The dialog shows how many songs are remembered; "Reset memory" lets them back in'],
+    },
+  },
+  {
     version: '1.11.0',
     date: '2026-12-11',
     label: { de: 'Playlist aktualisieren oder neu', en: 'Update or New Playlist' },

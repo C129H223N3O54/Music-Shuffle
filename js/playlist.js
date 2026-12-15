@@ -32,8 +32,10 @@ function _cloneLock(lock) {
 // Server-Betrieb (v1.9.0, sync-server/playlist-job.js führt genau diese Funktion aus):
 //  - resume/onCheckpoint: Zwischenstand speichern und nach einem Neustart fortsetzen
 //  - patient: bei Ladefehlern nie abbrechen, sondern zunehmend länger warten
+// exclude (v1.12.0): Song-IDs aus früheren Playlists der Liste (Song-Gedächtnis) — kommen nicht
+// wieder, auch keine andere Version. Hat ein Künstler nichts Neues mehr, fällt er raus.
 async function buildListPlaylistTracks(list, { size = PLAYLIST_SIZE, onProgress = null, signal = null,
-                                               resume = null, onCheckpoint = null, patient = false } = {}) {
+                                               resume = null, onCheckpoint = null, patient = false, exclude = null } = {}) {
   const useLock = list.filters?.noRepeat !== false;
   const st = resume ? _restorePlaylistState(resume) : {
     ctx: {
@@ -47,6 +49,8 @@ async function buildListPlaylistTracks(list, { size = PLAYLIST_SIZE, onProgress 
     seen: new Set(), tracks: [], misses: new Map(), exhausted: new Set(),
   };
   const { ctx, seen, tracks, misses, exhausted } = st;
+  // nicht im Zwischenstand speichern (kann groß sein) — kommt beim Fortsetzen neu aus dem Gedächtnis
+  Object.defineProperty(ctx, 'exclude', { value: new Set(exclude || []), enumerable: false, configurable: true });
   let errStreak = 0, lastErr = null;
   const keyOf = s => `${s.type}:${s.type === 'genre' ? s.data : s.data.id}`;
   const view = () => ({
@@ -108,7 +112,8 @@ async function buildListPlaylistTracks(list, { size = PLAYLIST_SIZE, onProgress 
     // Auto-Skip wie beim Shuffle: zu kurze Titel (Intros, Skits) bleiben draußen
     if (State.autoSkip && track.duration_ms && track.duration_ms < State.autoSkipMin * 1000) continue;
 
-    tracks.push({ id: track.id, uri: track.uri, name: track.name, duration_ms: track.duration_ms, artistId });
+    // variantIds: andere Versionen desselben Songs — fürs Song-Gedächtnis (v1.12.0)
+    tracks.push({ id: track.id, uri: track.uri, name: track.name, duration_ms: track.duration_ms, artistId, variantIds: ids.filter(id => id !== track.id) });
     ctx.recentArtistIds.unshift(artistId);
     if (ctx.recentArtistIds.length > 50) ctx.recentArtistIds.length = 50;
     ctx.plays.push({ artistId, ts: ctx.now });
@@ -158,7 +163,8 @@ function nextListPlaylistNo(list) { return Math.max(list.playlistSeq || 1, list.
 // keine oder ist sie weg (404/403), wird eine neue angelegt und verknüpft.
 // forceNew (v1.11.0): neue Playlist anlegen, obwohl eine verknüpft ist — die bisherige bleibt
 // unverändert in Spotify, die Liste zeigt danach auf die neue (künftige Aktualisierungen gehen dorthin).
-async function saveListPlaylist(list, uris, { forceNew = false } = {}) {
+// append (v1.12.0, „Bestehende erweitern"): Songs an die verknüpfte Playlist anhängen.
+async function saveListPlaylist(list, uris, { forceNew = false, append = false } = {}) {
   // Nummer erst nach dem Anlegen in die Liste schreiben — schlägt es fehl, bleibt alles beim Alten
   const no = forceNew && list.playlistId ? nextListPlaylistNo(list) : null;
   const name = listPlaylistName(no ? { ...list, playlistNo: no } : list);
@@ -167,17 +173,18 @@ async function saveListPlaylist(list, uris, { forceNew = false } = {}) {
 
   if (list.playlistId && !forceNew) {
     let ok = true;
-    try { await SpotifyAPI.replacePlaylistItems(list.playlistId, uris); }
+    try { await (append ? SpotifyAPI.appendPlaylistItems(list.playlistId, uris) : SpotifyAPI.replacePlaylistItems(list.playlistId, uris)); }
     catch (err) {
       if (![400, 403, 404].includes(err.status) || err.message === 'PREMIUM_REQUIRED') throw err;
       console.warn('[Playlist] Verknüpfte Playlist nicht beschreibbar — lege neue an:', err.message);
       ok = false;
     }
     if (ok) {
-      // Name (Liste umbenannt?) + Datum aktualisieren, in der Bibliothek halten — beides optional
-      await SpotifyAPI.updatePlaylistDetails(list.playlistId, { name, description }).catch(err => console.warn('[Playlist] Details:', err.message));
+      // Name (Liste umbenannt?) + Datum aktualisieren, in der Bibliothek halten — beides optional.
+      // Beim Erweitern nur den Namen: die Beschreibung nennt die Songzahl eines Durchgangs.
+      await SpotifyAPI.updatePlaylistDetails(list.playlistId, append ? { name } : { name, description }).catch(err => console.warn('[Playlist] Details:', err.message));
       await SpotifyAPI.savePlaylistToLibrary(list.playlistId).catch(err => console.warn('[Playlist] Bibliothek:', err.message));
-      return { id: list.playlistId, name, created: false };
+      return { id: list.playlistId, name, created: false, appended: append };
     }
   }
   // Erst leer anlegen und verknüpfen, dann befüllen — bricht das Befüllen ab,
@@ -206,7 +213,9 @@ let _lpListId = null;             // Liste des Dialogs — bleibt, auch wenn neb
 let _lpMode = 'local';            // server | connect (Server da, aber nicht verbunden) | local
 let _lpJob = null;                // letzter bekannter Server-Job
 let _lpPoll = null;               // Intervall fürs Nachfragen beim Server
-let _lpNew = false;               // „Neue erstellen" statt die verknüpfte Playlist zu aktualisieren (v1.11.0)
+let _lpTarget = 'update';         // verknüpfte Playlist: 'update' überschreiben, 'extend' erweitern (v1.12.0), 'new' neue anlegen (v1.11.0)
+let _lpMemory = null;             // Song-Gedächtnis der Liste vom Server: { songs } (v1.12.0)
+const LP_TARGETS = ['update', 'extend', 'new'];
 const _lpJobActive = j => !!j && ['running', 'waiting', 'saving'].includes(j.status);
 const _lpApi = (method, path, body, timeout = 8000) => SpotifyAPI.syncFetch(path, { method, body, baseUrl: Sync.url, raw: true, timeout });
 // Wann es weitergeht — mit Tag und Restzeit. Spotify sperrt gern 24 h; „um 20:27 Uhr"
@@ -243,6 +252,9 @@ function _lpShow(phase, { n = 0, total = PLAYLIST_SIZE, text = '', url = '' } = 
   _lpEl('lp-local-row').classList.toggle('hidden', !(phase === 'intro' && _lpMode === 'connect'));
   const linked = !!State.lists.find(l => l.id === _lpListId)?.playlistId;
   _lpEl('lp-choice').classList.toggle('hidden', !(phase === 'intro' && linked));
+  const songs = _lpMemory?.songs || 0;
+  _lpEl('lp-memory').classList.toggle('hidden', !(phase === 'intro' && songs > 0));
+  if (songs > 0) _lpEl('lp-memory-text').textContent = I18N.t('lp_memory', { n: songs });
   _lpEl('lp-mode').classList.toggle('hidden', !(_lpMode !== 'local' && (phase === 'intro' || _lpMode === 'server')));
   _lpEl('lp-min').classList.toggle('hidden', !running);
   const cancel = _lpEl('lp-cancel');
@@ -272,19 +284,26 @@ function _lpSetModal(open) {
 
 // Listen-Menü: neuen Durchlauf für die aktive Liste vorbereiten — läuft schon einer
 // (Browser oder Server) oder ist ein Ergebnis noch nicht abgehakt, wird der gezeigt.
-// opts.forceNew: nach „Server verbinden" mit der vorher gewählten Option „Neue erstellen" zurück
+// opts.target: nach „Server verbinden" mit der vorher gewählten Option zurück
 function openListPlaylistDialog(opts) {
   if (_lpAbort || _lpJobActive(_lpJob) || (_lpJob && _lpState.phase !== 'idle')) { _lpSetModal(true); return; }
   const list = getActiveList();
   if (!list || !_buildPool(list).length) { showToast(I18N.t('toast_no_artists'), 'error'); return; }
   _lpListId = list.id;
-  _lpNew = opts?.forceNew === true && !!list.playlistId; // Standard: verknüpfte Playlist aktualisieren
+  _lpTarget = list.playlistId && LP_TARGETS.includes(opts?.target) ? opts.target : 'update'; // Standard: aktualisieren
+  _lpMemory = null;
   _lpEl('lp-text').textContent   = I18N.t('lp_intro', { n: PLAYLIST_SIZE, list: list.name });
   _lpIntroMode(Sync.url ? undefined : null);
   _lpRenderTarget();
   _lpShow('intro');
   _lpSetModal(true);
   if (Sync.url) {
+    // Song-Gedächtnis der Liste: wie viele Songs aus früheren Playlists nicht wiederkommen
+    _lpApi('GET', `/api/playlist-memory?${new URLSearchParams({ listId: list.id })}`, undefined, 5000).then(r => {
+      if (r.status !== 200 || _lpListId !== list.id) return;
+      _lpMemory = { songs: Number(r.data?.songs) || 0 };
+      if (_lpState.phase === 'intro') _lpShow('intro');
+    });
     // Server-Zugang abfragen; bis die Antwort da ist, bleibt „Erstellen" gesperrt
     _lpEl('lp-start').disabled = true;
     _lpApi('GET', '/api/spotify/grant', undefined, 5000).then(r => {
@@ -297,23 +316,45 @@ function openListPlaylistDialog(opts) {
 }
 
 // Ziel im Dialog: verknüpfte Playlist überschreiben oder neue anlegen (Text, Auswahl, Button)
-function _lpUpdates() { return !!State.lists.find(l => l.id === _lpListId)?.playlistId && !_lpNew; }
+function _lpLinked() { return !!State.lists.find(l => l.id === _lpListId)?.playlistId; }
+function _lpNew()     { return _lpLinked() && _lpTarget === 'new'; }
+function _lpExtends() { return _lpLinked() && _lpTarget === 'extend'; }
+function _lpUpdates() { return _lpLinked() && _lpTarget === 'update'; }
+function _lpStartLabel() { return I18N.t(_lpExtends() ? 'lp_btn_extend' : _lpUpdates() ? 'lp_btn_update' : 'lp_btn_create'); }
 function _lpRenderTarget() {
   const list = State.lists.find(l => l.id === _lpListId);
-  const name = !list ? '' : _lpNew && list.playlistId ? listPlaylistName({ ...list, playlistNo: nextListPlaylistNo(list) }) : listPlaylistName(list);
-  _lpEl('lp-target').textContent = I18N.t(_lpUpdates() ? 'lp_target_update' : list?.playlistId ? 'lp_target_new_keep' : 'lp_target_new', { name });
-  document.querySelectorAll('input[name="lp-target"]').forEach(r => { r.checked = r.value === (_lpNew ? 'new' : 'update'); });
-  if (_lpMode !== 'connect') _lpEl('lp-start').textContent = I18N.t(_lpUpdates() ? 'lp_btn_update' : 'lp_btn_create');
+  const name = !list ? '' : _lpNew() ? listPlaylistName({ ...list, playlistNo: nextListPlaylistNo(list) }) : listPlaylistName(list);
+  _lpEl('lp-target').textContent = I18N.t(_lpExtends() ? 'lp_target_extend' : _lpUpdates() ? 'lp_target_update' : _lpNew() ? 'lp_target_new_keep' : 'lp_target_new',
+    { name, n: PLAYLIST_SIZE });
+  document.querySelectorAll('input[name="lp-target"]').forEach(r => { r.checked = r.value === _lpTarget; });
+  if (_lpMode !== 'connect') _lpEl('lp-start').textContent = _lpStartLabel();
 }
-function setListPlaylistTarget(isNew) {
-  if (_lpState.phase !== 'intro') return;
-  _lpNew = !!isNew;
+function setListPlaylistTarget(target) {
+  if (_lpState.phase !== 'intro' || !LP_TARGETS.includes(target)) return;
+  _lpTarget = target;
   _lpRenderTarget();
+}
+// „Gedächtnis zurücksetzen": erst nachfragen (zweiter Klick), dann auf dem Server leeren
+let _lpResetArmed = null;
+async function resetListPlaylistMemory() {
+  const btn = _lpEl('lp-memory-reset');
+  if (!_lpResetArmed) {
+    btn.textContent = I18N.t('lp_memory_reset_confirm');
+    _lpResetArmed = setTimeout(() => { _lpResetArmed = null; btn.textContent = I18N.t('lp_memory_reset'); }, 4000);
+    return;
+  }
+  clearTimeout(_lpResetArmed); _lpResetArmed = null;
+  btn.textContent = I18N.t('lp_memory_reset');
+  const r = await _lpApi('DELETE', `/api/playlist-memory?${new URLSearchParams({ listId: _lpListId })}`);
+  if (r.status !== 200) { showToast(I18N.t('lp_srv_unreachable'), 'error'); return; }
+  _lpMemory = { songs: 0 };
+  if (_lpState.phase === 'intro') _lpShow('intro');
+  showToast(I18N.t('lp_memory_cleared'), 'success');
 }
 
 // grant: undefined = wird noch abgefragt, null = kein Server, sonst Status vom Server
 function _lpIntroMode(grant) {
-  const create = I18N.t(_lpUpdates() ? 'lp_btn_update' : 'lp_btn_create');
+  const create = _lpStartLabel();
   const mode = _lpEl('lp-mode'), start = _lpEl('lp-start');
   if (grant === null) { _lpMode = 'local'; start.textContent = create; return; }
   if (grant === undefined || grant.connected) {
@@ -331,7 +372,7 @@ function _lpIntroMode(grant) {
 // „Erstellen" / „Aktualisieren" / „Server verbinden" / „Nochmal versuchen"
 function startListPlaylist() {
   if (_lpMode === 'connect') {
-    sessionStorage.setItem('lp_reopen', _lpNew ? 'new' : '1'); // nach der Spotify-Freigabe Dialog wieder öffnen (mit derselben Wahl)
+    sessionStorage.setItem('lp_reopen', _lpLinked() ? _lpTarget : '1'); // nach der Spotify-Freigabe Dialog wieder öffnen (mit derselben Wahl)
     SpotifyAPI.startServerGrant().catch(err => showToast(I18N.t('msg_srv_connect_failed', { error: err.message }), 'error'));
     return;
   }
@@ -349,12 +390,12 @@ async function _lpStartServerJob() {
   _lpShow('running', { text: I18N.t('lp_srv_starting') });
   if (_lpJob && !_lpJobActive(_lpJob)) await _lpApi('DELETE', '/api/playlist-job'); // altes Ergebnis abhaken
   const copy = JSON.parse(JSON.stringify(list));
-  if (_lpNew && copy.playlistId) { // Server legt dann eine neue (hochgezählte) an und verknüpft sie mit der Liste
+  if (_lpNew()) { // Server legt dann eine neue (hochgezählte) an und verknüpft sie mit der Liste
     delete copy.playlistId;
     copy.playlistNo = copy.playlistSeq = nextListPlaylistNo(list);
   }
   const r = await _lpApi('POST', '/api/playlist-job', {
-    list: copy,
+    list: copy, mode: _lpExtends() ? 'append' : 'replace', // Gedächtnis + Erweitern macht der Server selbst
     size: PLAYLIST_SIZE,
     settings: { smartShuffle: State.smartShuffle, roundRobin: State.roundRobin, autoSkip: State.autoSkip, autoSkipMin: State.autoSkipMin },
     lock: list.filters?.noRepeat !== false ? State.artistTrackHistory : {},
@@ -401,8 +442,9 @@ function _lpApplyJob(job, { live = false } = {}) {
   }
   else if (job.status === 'saving') _lpShow('saving', { n, total, text: I18N.t('lp_saving') });
   else if (job.status === 'done') {
-    let text = I18N.t('lp_done', { n, name });
-    if (job.fewer) text += ' — ' + I18N.t('lp_done_fewer');
+    const ext = job.mode === 'append' && !job.created;
+    let text = I18N.t(ext ? 'lp_done_extend' : 'lp_done', { n, name });
+    if (job.fewer) text += ' — ' + I18N.t(job.excluded ? 'lp_done_fewer_mem' : 'lp_done_fewer');
     _lpShow('done', { n, total, text, url: job.url });
     // Playlist in der Liste vermerken (der Server trägt sie auch in lists.json ein)
     const l = State.lists.find(x => x.id === job.listId);
@@ -412,7 +454,7 @@ function _lpApplyJob(job, { live = false } = {}) {
       if (job.playlistSeq > (l.playlistSeq || 1)) l.playlistSeq = job.playlistSeq;
       LS.save();
     }
-    if (live) showToast(I18N.t(job.created ? 'msg_lp_created' : 'msg_lp_updated', { name, n }), 'success');
+    if (live) showToast(I18N.t(ext ? 'msg_lp_extended' : job.created ? 'msg_lp_created' : 'msg_lp_updated', { name, n }), 'success');
   } else if (job.status === 'error') {
     const invalid = job.error === 'GRANT_INVALID';
     const text = invalid ? I18N.t('lp_srv_grant_invalid') : job.error === 'NO_TRACKS' ? I18N.t('lp_none')
@@ -441,7 +483,7 @@ async function finishServerGrant(g) {
   const r = await _lpApi('POST', '/api/spotify/grant', g, 20000);
   if (r.status === 200 && r.data?.connected) {
     showToast(I18N.t('msg_srv_connected'), 'success');
-    if (reopen) openListPlaylistDialog({ forceNew: reopen === 'new' });
+    if (reopen) openListPlaylistDialog({ target: reopen });
   } else {
     showToast(I18N.t('msg_srv_connect_failed', { error: r.data?.error || (r.status ? `HTTP ${r.status}` : I18N.t('lp_srv_unreachable')) }), 'error');
   }
@@ -482,9 +524,18 @@ async function runListPlaylist() {
   };
   status();
   const ticker = setInterval(status, 1000); // zeigt Spotify-Pausen (429) live an
+  const append = _lpExtends(), forceNew = _lpNew();
   try {
+    // Song-Gedächtnis (v1.12.0) liegt auf dem Server — ohne Server gibt es keins
+    let exclude = [];
+    if (Sync.url) {
+      const q = { listId: list.id };
+      if (append) q.playlistId = list.playlistId;
+      const m = await _lpApi('GET', `/api/playlist-memory?${new URLSearchParams(q)}`, undefined, 5000);
+      if (m.status === 200) exclude = [...(m.data?.ids || []), ...(m.data?.playlistIds || [])];
+    }
     const tracks = await buildListPlaylistTracks(list, {
-      signal: abort.signal,
+      signal: abort.signal, exclude,
       onProgress: n => { done = n; status(); },
     });
     clearInterval(ticker);
@@ -492,11 +543,16 @@ async function runListPlaylist() {
     done = tracks.length;
     if (!tracks.length) throw new Error(I18N.t('lp_none'));
     _lpShow('saving', { n: tracks.length, text: I18N.t('lp_saving') });
-    const pl = await saveListPlaylist(list, tracks.map(t => t.uri), { forceNew: _lpNew });
-    let text = I18N.t('lp_done', { n: tracks.length, name: pl.name });
-    if (tracks.length < PLAYLIST_SIZE) text += ' — ' + I18N.t('lp_done_fewer');
+    const pl = await saveListPlaylist(list, tracks.map(t => t.uri), { forceNew, append });
+    if (Sync.url) { // ins Gedächtnis: diese Songs kommen in keiner Playlist der Liste wieder
+      _lpApi('POST', '/api/playlist-memory', { listId: list.id, playlistId: pl.id, append: !!pl.appended,
+        tracks: tracks.map(t => t.id), ids: tracks.flatMap(t => [t.id, ...(t.variantIds || [])]) })
+        .then(r => { if (r.status !== 200) console.warn('[Playlist] Song-Gedächtnis nicht gespeichert:', r.status); });
+    }
+    let text = I18N.t(pl.appended ? 'lp_done_extend' : 'lp_done', { n: tracks.length, name: pl.name });
+    if (tracks.length < PLAYLIST_SIZE) text += ' — ' + I18N.t(exclude.length ? 'lp_done_fewer_mem' : 'lp_done_fewer');
     _lpShow('done', { text, url: `https://open.spotify.com/playlist/${pl.id}` });
-    showToast(I18N.t(pl.created ? 'msg_lp_created' : 'msg_lp_updated', { name: pl.name, n: tracks.length }), 'success');
+    showToast(I18N.t(pl.appended ? 'msg_lp_extended' : pl.created ? 'msg_lp_created' : 'msg_lp_updated', { name: pl.name, n: tracks.length }), 'success');
   } catch (err) {
     clearInterval(ticker);
     if (err.message === 'ABORTED' || abort.signal.aborted) {
