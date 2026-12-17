@@ -34,7 +34,7 @@ Alles, was die Installation ausmacht, liegt in `/volume1/docker/music-shuffle/da
 | `playlist-schedule.json` | Wochenmix pro Liste (Wochentag, Uhrzeit, Option) — v2.0.0 |
 | `remote-plays.json` | Unterwegs gehörte Songs aus den Playlists für unterwegs, bis die App sie übernimmt — v2.0.0 |
 | `config.js` | Konfiguration der App: Spotify Client ID, Redirect-URI, Sync-Adresse |
-| `.env` | `ALLOWED_USERS`, `ALLOWED_ORIGINS` (wer den Sync-Server nutzen darf) |
+| `.env` | `ALLOWED_USERS`, `ALLOWED_ORIGINS` (wer den Sync-Server nutzen darf). **Pflicht seit v2.1.1:** ohne `ALLOWED_USERS` ist die Sync-API gesperrt (Log: „ALLOWED_USERS nicht gesetzt“) |
 | `spotify-grant.json` | Seit v1.9.0, nur nach „Server verbinden“: eigener Spotify-Zugang des Servers (Refresh-Token; Playlists, seit v2.0.0 auch Cover und „Zuletzt gehört“), Rechte `600`. **Vertraulich** — nicht weitergeben; Löschen = Server getrennt |
 | `playlist-job.json` | Seit v1.9.0: Stand der laufenden/letzten „Playlist für unterwegs“ (inkl. Zwischenstand für die Fortsetzung nach einem Neustart), darf gelöscht werden |
 | `playlist-memory.json` | Seit v1.12.0: Song-Gedächtnis der „Playlist für unterwegs“ — welche Songs pro Liste schon in einer Playlist waren (kommen nicht wieder) und was in jeder Playlist steckt (fürs Erweitern). Löschen = Gedächtnis aller Listen zurücksetzen (einzeln geht es im Dialog) |

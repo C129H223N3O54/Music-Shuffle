@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.1] — 2026-12-17 — Security Hardening
+
+Review against the CWE Top 25 (XSS, injection, path traversal, missing authorization, CSRF, information exposure, …).
+
+### Changed
+- **Fail closed** (CWE-862/284): without `ALLOWED_USERS` the sync API answers `503 NO_ALLOWED_USERS` instead of being open to anyone. `ALLOW_OPEN=1` opens it explicitly (local tests only). `/api/health` reports `auth: "missing"`.
+- **Login check budget per client** (CWE-400/307): random tokens from one sender can no longer use up the shared budget and lock out the real user. 10 checks/min per client, 60/min overall; behind a reverse proxy the last `X-Forwarded-For` entry counts (the one the proxy adds).
+- **Input validation** (CWE-20/1321): `/api/lists` (id + name, max. 10,000), `/api/stats` (objects, max. 200,000, finite shuffles), `/api/blacklist` (track IDs, max. 50,000), schedule settings (known keys only). List IDs used as object keys must match `[A-Za-z0-9_-]` and can't be `__proto__`/`constructor`/`prototype` (playlist memory, weekly mix, job); the app renames such IDs on load.
+- **No internal error details** in API responses (CWE-209/200): unexpected errors → `500 Interner Fehler`, details in the log.
+- **Headers**: API `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`; app `frame-ancestors 'none'`, `Permissions-Policy`; both `Strict-Transport-Security`.
+- **Container**: `read_only`, `tmpfs /tmp`, `no-new-privileges`, `cap_drop: ALL`, `mem_limit 512m`.
+- `SECURITY.md` (private vulnerability reports), README security section.
+
+### Upgrade
+- `data/.env` must contain `ALLOWED_USERS` (it already does on the NAS: `kampfmade`).
+
+### Tests
+- `S14` input validation, `S15` headers, `S16` per-client login budget incl. spoofed `X-Forwarded-For`, `S17` fail closed.
+
+---
+
 ## [2.1.0] — 2026-12-17 — Intro Filter
 
 ### Added

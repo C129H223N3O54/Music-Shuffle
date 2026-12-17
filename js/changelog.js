@@ -7,6 +7,23 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '2.1.1',
+    date: '2026-12-17',
+    label: { de: 'Sicherheits-Härtung', en: 'Security Hardening' },
+    changed: {
+      de: ['Sync-Server ohne ALLOWED_USERS ist jetzt gesperrt statt offen (fail closed)',
+           'Gespeicherte Daten werden auf Form und Obergrenzen geprüft; Listen-IDs ohne Sonderzeichen',
+           'Interne Fehlermeldungen bleiben im Server-Log',
+           'Login-Prüfung pro Absender begrenzt — ein Fremder kann dich nicht mehr aussperren',
+           'Zusätzliche Sicherheits-Header (CSP, HSTS, Permissions-Policy), Container schreibgeschützt ohne Linux-Rechte'],
+      en: ['Sync server without ALLOWED_USERS is now locked instead of open (fail closed)',
+           'Stored data is checked for shape and limits; list IDs without special characters',
+           'Internal error messages stay in the server log',
+           'Login checks limited per client — a stranger can no longer lock you out',
+           'Additional security headers (CSP, HSTS, Permissions-Policy), container read-only without Linux capabilities'],
+    },
+  },
+  {
     version: '2.1.0',
     date: '2026-12-17',
     label: { de: 'Intro-Filter', en: 'Intro Filter' },

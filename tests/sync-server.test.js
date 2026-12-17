@@ -27,7 +27,8 @@ fs.writeFileSync(F('cache.json'), JSON.stringify({ cache: {
 
 function start(extraEnv = {}, port = PORT, dir = DIR) {
   const F = n => path.join(dir, n);
-  const env = { ...process.env, ...extraEnv, PORT: String(port), DATA_FILE: F('lists.json'), STATS_FILE: F('stats.json'), CACHE_FILE: F('cache.json'),
+  // ALLOW_OPEN=1: offene Tests ohne ALLOWED_USERS (seit v2.1.1 sonst gesperrt)
+  const env = { ...process.env, ALLOW_OPEN: '1', ...extraEnv, PORT: String(port), DATA_FILE: F('lists.json'), STATS_FILE: F('stats.json'), CACHE_FILE: F('cache.json'),
     BLACKLIST_FILE: F('blacklist.json'), TRACKS_FILE: F('tracks.json'), HISTORY_FILE: F('track-history.json') };
   const p = spawn(process.execPath, [path.join(__dirname, '..', 'sync-server', 'sync-server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   return new Promise((res, rej) => {
@@ -136,7 +137,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // ═══ Mit Anmeldung (ALLOWED_USERS) ═══
   // Mini-„Spotify": /v1/me liefert je nach Token einen User
   let meCalls = 0;
-  const TOKENS = { 'TOKEN_OWNER_xxxxxxxxxxxxxxxx': 'kampfmade', 'TOKEN_STRANGER_xxxxxxxxxxxxx': 'jemand' };
+  const TOKENS = { 'TOKEN_OWNER_xxxxxxxxxxxxxxxx': 'kampfmade', 'TOKEN_STRANGER_xxxxxxxxxxxxx': 'jemand', 'TOKEN_OWNER2_xxxxxxxxxxxxxxx': 'kampfmade' };
   const fake = http.createServer((q, r) => {
     meCalls++;
     const user = TOKENS[(q.headers.authorization || '').replace('Bearer ', '')];
@@ -227,8 +228,68 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       `/ → ${root.status} ${root.headers.get('location')}, index ${index.status}, config: ${cfg.text.slice(0, 40)}…, %2e%2e → ${trav1}, ../ → ${trav2}, .git → ${dot.status}, health ${h.json.version} = App ${appVersion}`);
   }
 
+  // S14 Eingaben (v2.1.1): Listen/Statistik/Blacklist nur in erwarteter Form, Listen-IDs ohne Prototyp-Namen
+  {
+    const codes = {
+      protoList:  (await req('POST', '/api/lists', { lists: [{ id: '__proto__', name: 'x' }] }, owner, BASE2)).status,
+      badName:    (await req('POST', '/api/lists', { lists: [{ id: 'l1', name: { x: 1 } }] }, owner, BASE2)).status,
+      noObj:      (await req('POST', '/api/lists', { lists: ['x'] }, owner, BASE2)).status,
+      badStats:   (await req('POST', '/api/stats', { plays: [], shuffles: 'x' }, owner, BASE2)).status,
+      badBl:      (await req('POST', '/api/blacklist', { blacklist: [{ id: '<img src=x>' }] }, owner, BASE2)).status,
+      okBl:       (await req('POST', '/api/blacklist', { blacklist: [{ id: 'T1', name: 'Song' }, 'T2'] }, owner, BASE2)).status,
+      memGet:     (await req('GET', '/api/playlist-memory?listId=__proto__', undefined, owner, BASE2)).status,
+      memPost:    (await req('POST', '/api/playlist-memory', { listId: 'constructor', tracks: ['T1'] }, owner, BASE2)).status,
+      schedPut:   (await req('PUT', '/api/playlist-schedule', { listId: '__proto__', weekday: 1 }, owner, BASE2)).status,
+      badJson:    await fetch(BASE2 + '/api/lists', { method: 'POST', headers: { ...owner, 'Content-Type': 'application/json' }, body: '{kaputt' }).then(async r => `${r.status} ${(await r.json()).error}`),
+    };
+    const lists = (await req('GET', '/api/lists', undefined, owner, BASE2)).json.lists;
+    check('S14 Ungültige Listen/Statistik/Blacklist/Listen-IDs → 400, gültige Blacklist → 200, Daten unverändert',
+      codes.protoList === 400 && codes.badName === 400 && codes.noObj === 400 && codes.badStats === 400 && codes.badBl === 400 && codes.okBl === 200
+        && codes.memGet === 400 && codes.memPost === 400 && codes.schedPut === 400 && codes.badJson === '400 Invalid JSON' && lists.length === 1 && lists[0].id === 'l1',
+      JSON.stringify({ ...codes, lists: lists.map(l => l.id) }));
+  }
+
+  // S15 Sicherheits-Header (v2.1.1): API = nur JSON (CSP default-src 'none'), App mit frame-ancestors, HSTS, Permissions-Policy
+  {
+    const api = await req('GET', '/api/health', undefined, {}, BASE2);
+    const app = await fetch(BASE2 + '/music-shuffle/');
+    const h = (r, k) => r.headers.get(k) || '';
+    check('S15 Header: API CSP default-src none + frame-ancestors, App frame-ancestors none, HSTS, Permissions-Policy',
+      /default-src 'none'/.test(h(api, 'content-security-policy')) && /frame-ancestors 'none'/.test(h(api, 'content-security-policy')) && /max-age=\d+/.test(h(api, 'strict-transport-security'))
+        && /frame-ancestors 'none'/.test(h(app, 'content-security-policy')) && /camera=\(\)/.test(h(app, 'permissions-policy')) && /max-age/.test(h(app, 'strict-transport-security')),
+      `API CSP „${h(api, 'content-security-policy')}", HSTS „${h(api, 'strict-transport-security')}"; App CSP „${h(app, 'content-security-policy')}", PP „${h(app, 'permissions-policy')}"`);
+  }
+
+  // S16 Login-Prüfung (v2.1.1): Ein Fremder mit Zufalls-Tokens verbraucht nur sein eigenes Budget —
+  //     das neue Token des echten Nutzers wird trotzdem geprüft (hinter dem Proxy: letzter X-Forwarded-For-Eintrag)
+  {
+    const evil = [];
+    for (let i = 0; i < 12; i++) evil.push((await req('GET', '/api/lists', undefined, { Authorization: `Bearer RANDOM_${i}_xxxxxxxxxxxxxxxxxx`, 'X-Forwarded-For': '203.0.113.9' }, BASE2)).status);
+    // gefälschter erster Eintrag hilft nicht: der Proxy hängt die echte Adresse hinten an
+    const spoof = (await req('GET', '/api/lists', undefined, { Authorization: 'Bearer RANDOM_S_xxxxxxxxxxxxxxxxxx', 'X-Forwarded-For': '198.51.100.7, 203.0.113.9' }, BASE2)).status;
+    const home = (await req('GET', '/api/lists', undefined, { Authorization: 'Bearer TOKEN_OWNER2_xxxxxxxxxxxxxxx', 'X-Forwarded-For': '198.51.100.7' }, BASE2)).status;
+    check('S16 Prüf-Budget pro Absender: Fremder nach 10 Versuchen 429 (auch mit gefälschtem XFF), echter Nutzer mit neuem Token → 200',
+      evil.slice(0, 10).every(c => c === 401) && evil[10] === 429 && evil[11] === 429 && spoof === 429 && home === 200,
+      `Fremder: ${evil.join(',')}, gefälscht: ${spoof}, echter Nutzer: ${home}`);
+  }
+
   srv.kill('SIGTERM'); await new Promise(r => srv.on('exit', r));
   fake.close();
+
+  // S17 Fail closed (v2.1.1): ohne ALLOWED_USERS (und ohne ALLOW_OPEN=1) ist die API gesperrt
+  {
+    const DIR3 = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-sync-closed-'));
+    const PORT3 = PORT + 3, BASE3 = `http://127.0.0.1:${PORT3}`;
+    const s3 = await start({ ALLOW_OPEN: '0', ALLOWED_USERS: '' }, PORT3, DIR3);
+    const r = await req('GET', '/api/lists', undefined, {}, BASE3);
+    const w = await req('POST', '/api/lists', { lists: [] }, {}, BASE3);
+    const h = await req('GET', '/api/health', undefined, {}, BASE3);
+    s3.kill('SIGTERM'); await new Promise(x => s3.on('exit', x));
+    fs.rmSync(DIR3, { recursive: true, force: true });
+    check('S17 Ohne ALLOWED_USERS: Lesen/Schreiben → 503 NO_ALLOWED_USERS, Health meldet auth „missing"',
+      r.status === 503 && r.json?.code === 'NO_ALLOWED_USERS' && w.status === 503 && h.json.auth === 'missing' && h.json.lists === undefined,
+      `GET ${r.status} ${r.json?.code}, POST ${w.status}, Health ${JSON.stringify(h.json)}`);
+  }
   fs.rmSync(DIR2, { recursive: true, force: true });
   fs.rmSync(DIR, { recursive: true, force: true });
   process.exit(report('sync-server.js') ? 1 : 0);

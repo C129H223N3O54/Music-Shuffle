@@ -5,7 +5,7 @@
 'use strict';
 
 // ── VERSION ───────────────────────────────────────────────────────────────────
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.1.1';
 
 // ── STATE ─────────────────────────────────────────────────────────────────────
 const State = {
@@ -116,7 +116,9 @@ function normalizeList(l) {
     yearFrom: year(f.yearFrom), yearTo: year(f.yearTo),
   };
   return {
-    id: _str(l.id, 64) || ('l' + Date.now() + Math.random().toString(36).slice(2, 6)),
+    // ID nur aus harmlosen Zeichen (der Server nutzt sie als Schlüssel, v2.1.1) — sonst neu vergeben
+    id: (typeof l.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(l.id) && !['__proto__', 'constructor', 'prototype'].includes(l.id))
+      ? l.id : ('l' + Date.now() + Math.random().toString(36).slice(2, 6)),
     name: _str(l.name, 100) || 'Liste',
     artists: (Array.isArray(l.artists) ? l.artists : []).filter(a => a && isSpotifyId(a.id)).map(a => ({
       id: a.id, name: _str(a.name), images: _images(a.images),

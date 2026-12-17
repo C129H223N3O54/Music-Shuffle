@@ -30,6 +30,8 @@ const SCRIPTS   = ['i18n.js', 'spotify-api.js', 'js/core.js', 'js/shuffle.js', '
 const MAX_SIZE  = 500;
 const isId = v => typeof v === 'string' && /^[A-Za-z0-9]{1,64}$/.test(v);
 const isPlainObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+// Listen-IDs dienen als Objekt-Schlüssel: nur harmlose Zeichen, keine Prototyp-Namen (v2.1.1)
+const isListId = v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v) && !['__proto__', 'constructor', 'prototype'].includes(v);
 
 function jobError(code, message) { return Object.assign(new Error(message || code), { code }); }
 
@@ -37,7 +39,7 @@ function jobError(code, message) { return Object.assign(new Error(message || cod
 const posInt = n => (Number.isInteger(n) && n > 1 && n <= 9999 ? n : null);
 
 function validateInput(b) {
-  if (!isPlainObject(b) || !isPlainObject(b.list) || typeof b.list.id !== 'string' || !b.list.id || b.list.id.length > 64 || typeof b.list.name !== 'string') {
+  if (!isPlainObject(b) || !isPlainObject(b.list) || !isListId(b.list.id) || typeof b.list.name !== 'string' || b.list.name.length > 500) {
     throw jobError('BAD_INPUT', 'Liste fehlt oder ist ungültig');
   }
   const size = Number.isInteger(b.size) ? Math.min(Math.max(b.size, 1), MAX_SIZE) : 250;
@@ -89,11 +91,12 @@ function createPlaylistMemory(file, log = console) {
     } catch (err) { log.warn(`[Job] Song-Gedächtnis nicht gespeichert: ${err.message}`); }
   };
   const ids = v => (Array.isArray(v) ? v.filter(isId) : []);
-  const validList = id => typeof id === 'string' && id.length > 0 && id.length <= 64;
+  const validList = isListId;
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const pl = id => (data.meta[id] || (data.meta[id] = { order: [], played: [], covered: false }));
   return {
     get(listId, playlistId = null) {
-      const d = load(), l = d.lists[listId], m = isId(playlistId) ? d.meta[playlistId] : null;
+      const d = load(), l = validList(listId) && own(d.lists, listId) ? d.lists[listId] : null, m = isId(playlistId) && own(d.meta, playlistId) ? d.meta[playlistId] : null;
       return { songs: l?.tracks?.length || 0, ids: l?.ids || [], playlistIds: (isId(playlistId) && d.playlists[playlistId]) || [],
                order: m?.order || [], played: m?.played || [] };
     },
@@ -110,7 +113,7 @@ function createPlaylistMemory(file, log = console) {
     record(listId, playlistId, { tracks = [], all = [] } = {}, { append = false } = {}) {
       if (!validList(listId)) return false;
       const d = load();
-      const l = d.lists[listId] || (d.lists[listId] = { tracks: [], ids: [] });
+      const l = own(d.lists, listId) ? d.lists[listId] : (d.lists[listId] = { tracks: [], ids: [] });
       l.tracks = [...new Set([...l.tracks, ...ids(tracks)])].slice(-MEMORY_MAX);
       l.ids = [...new Set([...l.ids, ...ids(all), ...ids(tracks)])].slice(-MEMORY_MAX);
       l.updatedAt = Date.now();
@@ -123,7 +126,7 @@ function createPlaylistMemory(file, log = console) {
     },
     reset(listId) {
       const d = load();
-      if (d.lists[listId]) { delete d.lists[listId]; save(); }
+      if (validList(listId) && own(d.lists, listId)) { delete d.lists[listId]; save(); }
       return true;
     },
     resetAll() { data = { lists: {}, playlists: {}, meta: {} }; save(); return true; },
@@ -507,7 +510,7 @@ function createPlaylistSchedule({ file, jobs, buildInput, log = console, tickMs 
   const pub = s => { const { cover, settings, ...rest } = s; return rest; };
   function list() { return Object.values(data.schedules).map(pub); }
   function put(b, user) {
-    if (!isPlainObject(b) || typeof b.listId !== 'string' || !b.listId || b.listId.length > 64) throw jobError('BAD_INPUT', 'listId fehlt');
+    if (!isPlainObject(b) || !isListId(b.listId)) throw jobError('BAD_INPUT', 'listId fehlt');
     const weekday = Number.isInteger(b.weekday) && b.weekday >= 0 && b.weekday <= 6 ? b.weekday : 1;
     const hour = Number.isInteger(b.hour) && b.hour >= 0 && b.hour <= 23 ? b.hour : 3;
     let tz = typeof b.tz === 'string' && b.tz.length <= 64 ? b.tz : 'UTC';
@@ -517,12 +520,14 @@ function createPlaylistSchedule({ file, jobs, buildInput, log = console, tickMs 
       mode: ['update', 'extend', 'roll'].includes(b.mode) ? b.mode : 'roll',
       size: [25, 50, 100, 250, 500].includes(b.size) ? b.size : 50,
       recent: [0, 3, 6, 12].includes(b.recent) ? b.recent : 0,
-      settings: isPlainObject(b.settings) ? b.settings : {},
+      settings: isPlainObject(b.settings) ? { smartShuffle: b.settings.smartShuffle !== false, roundRobin: b.settings.roundRobin === true,
+        autoSkip: b.settings.autoSkip === true, autoSkipMin: Math.min(Math.max(Number(b.settings.autoSkipMin) || 60, 0), 600) } : {},
       blacklistEnabled: b.blacklistEnabled !== false,
       lang: b.lang === 'en' ? 'en' : 'de',
       market: typeof b.market === 'string' && /^[A-Z]{2}$/.test(b.market) ? b.market : 'DE',
       cover: typeof b.cover === 'string' && b.cover.length <= 350000 && /^[A-Za-z0-9+/=]+$/.test(b.cover) ? b.cover : null,
-      createdAt: data.schedules[b.listId]?.createdAt || Date.now(), lastRun: data.schedules[b.listId]?.lastRun || null,
+      createdAt: (Object.hasOwn(data.schedules, b.listId) && data.schedules[b.listId].createdAt) || Date.now(),
+      lastRun: (Object.hasOwn(data.schedules, b.listId) && data.schedules[b.listId].lastRun) || null,
     };
     s.nextRun = nextRunAt(weekday, hour, tz);
     data.schedules[b.listId] = s;
@@ -530,7 +535,7 @@ function createPlaylistSchedule({ file, jobs, buildInput, log = console, tickMs 
     log.log(`[Plan] Wochenmix für Liste ${b.listId}: ${s.mode}, nächster Lauf ${new Date(s.nextRun).toISOString()}`);
     return pub(s);
   }
-  function remove(listId) { if (data.schedules[listId]) { delete data.schedules[listId]; save(); } }
+  function remove(listId) { if (isListId(listId) && Object.hasOwn(data.schedules, listId)) { delete data.schedules[listId]; save(); } }
   function clear() { data = { schedules: {} }; save(); }
   function tick(now = Date.now()) {
     for (const s of Object.values(data.schedules)) {

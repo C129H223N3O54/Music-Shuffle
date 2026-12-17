@@ -20,3 +20,13 @@ services:
     volumes:
       # Laufzeitdaten (Listen, Stats, Caches, History) + config.js + .env — nie im Git
       - ./data:/data
+    # Härtung (v2.1.1): Image schreibgeschützt (geschrieben wird nur nach /data), keine Root-Rechte
+    # nachladbar, keine Linux-Capabilities, Speicher-Obergrenze gegen Ausreißer
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
