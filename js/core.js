@@ -5,7 +5,7 @@
 'use strict';
 
 // ── VERSION ───────────────────────────────────────────────────────────────────
-const APP_VERSION = '2.0.1';
+const APP_VERSION = '2.1.0';
 
 // ── STATE ─────────────────────────────────────────────────────────────────────
 const State = {
@@ -111,7 +111,7 @@ function normalizeList(l) {
   const f = { ...defaultFilters(), ...(l.filters && typeof l.filters === 'object' ? l.filters : {}) };
   const filters = {
     noLive: !!f.noLive, noInstrumental: !!f.noInstrumental, noAcoustic: !!f.noAcoustic,
-    noOrchestral: !!f.noOrchestral, noCommentary: !!f.noCommentary, noRepeat: f.noRepeat !== false,
+    noOrchestral: !!f.noOrchestral, noCommentary: !!f.noCommentary, noIntro: !!f.noIntro, noRepeat: f.noRepeat !== false,
     artistRepeatLimit: Math.min(50, Math.max(1, parseInt(f.artistRepeatLimit, 10) || 3)),
     yearFrom: year(f.yearFrom), yearTo: year(f.yearTo),
   };
@@ -140,7 +140,7 @@ function normalizeList(l) {
 
 function _playlistNo(n) { return Number.isInteger(n) && n >= 1 && n <= 9999 ? n : 0; }
 
-function defaultFilters() { return { noLive: false, noInstrumental: false, noAcoustic: false, noOrchestral: false, noCommentary: false, artistRepeatLimit: 3, noRepeat: true, yearFrom: null, yearTo: null }; }
+function defaultFilters() { return { noLive: false, noInstrumental: false, noAcoustic: false, noOrchestral: false, noCommentary: false, noIntro: false, artistRepeatLimit: 3, noRepeat: true, yearFrom: null, yearTo: null }; }
 
 // Platzhalterbild für Künstler ohne (funktionierendes) Bild
 const ARTIST_FALLBACK_IMG = "data:image/svg+xml,%3Csvg viewBox='0 0 60 60' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle cx='30' cy='30' r='30' fill='%23282828'/%3E%3Ccircle cx='30' cy='24' r='10' fill='%23444'/%3E%3Cellipse cx='30' cy='50' rx='18' ry='12' fill='%23444'/%3E%3C/svg%3E";

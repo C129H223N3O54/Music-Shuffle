@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.0] — 2026-12-17 — Intro Filter
+
+### Added
+- **"No intros" filter** (per list, `filters.noIntro`) — hides tracks whose title contains the word "intro" (`/\bintro\b/i`): "Intro", "Intro - …", "… (Intro)". "Introduction" is kept. Applies to shuffle, queue and the playlist to go (browser and server).
+
+### Tests
+- `L30` filter matches/keeps, `U44` filter saved per list.
+
+---
+
 ## [2.0.1] — 2026-12-15 — Renamed Playlist Stays
 
 ### Changed

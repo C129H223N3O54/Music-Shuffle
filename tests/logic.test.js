@@ -433,6 +433,20 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
       `alle ${JSON.stringify(all)}, nur Neues ${JSON.stringify(recent)}`);
   }
 
+  // L30 — Intro-Filter (v2.1.0): „Intro", „Intro - …", „… (Intro)" raus; „Introduction", „Intros…"-freie Titel bleiben
+  {
+    const { api } = makeApi([
+      [/\/artists\/A1\/albums/, () => resp(200, { items: [album('AL1', 'Platte', 5)] })],
+      [/\/albums\/AL1\/tracks/, () => resp(200, { items: [track('I1', 'Intro'), track('I2', 'Intro - Der Anfang'), track('I3', 'Nachtflug (Intro)'),
+        track('K1', 'Introduction'), track('K2', 'Nachtflug')] })],
+    ]);
+    const on = new Set((await pickN(api, 80, () => ['A1', { noIntro: true }, new Set(), new Set(), false, {}])).map(t => t?.id));
+    const off = new Set((await pickN(api, 120, () => ['A1', {}, new Set(), new Set(), false, {}])).map(t => t?.id));
+    check('L30 Intro-Filter entfernt „Intro", „Intro - …", „… (Intro)", lässt „Introduction" und normale Songs',
+      [...on].sort().join() === 'K1,K2' && off.has('I1') && off.has('I3'),
+      `mit Filter: ${[...on].sort().join(',')} — ohne Filter: ${[...off].sort().join(',')}`);
+  }
+
   // L11 — Login fragt die Playlist-Berechtigungen an
   {
     const { api, win } = makeApi([], { loggedIn: false });

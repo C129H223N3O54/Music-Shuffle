@@ -278,6 +278,10 @@ async function setupPage(context, { preloadAuth = true } = {}) {
   await page.evaluate(() => { document.getElementById('filter-no-commentary').click(); });
   const cf = await page.evaluate(() => ({ f: getActiveList().filters.noCommentary, label: document.querySelector('[data-i18n="filter_no_commentary"]').textContent }));
   check('U10 Commentary-Filter wird pro Liste gespeichert', cf.f === true && cf.label.includes('Kommentar'), JSON.stringify(cf));
+  await page.evaluate(() => { document.getElementById('filter-no-intro').click(); });
+  const inf = await page.evaluate(() => ({ f: getActiveList().filters.noIntro, label: document.querySelector('[data-i18n="filter_no_intro"]').textContent,
+    norm: normalizeList({ id: 'x', name: 'x', filters: { noIntro: 1 } }).filters.noIntro, def: defaultFilters().noIntro }));
+  check('U44 Intro-Filter wird pro Liste gespeichert (v2.1.0)', inf.f === true && inf.label.includes('Intros') && inf.norm === true && inf.def === false, JSON.stringify(inf));
 
   // Playlist aus Verlauf
   const before3 = requests.length;
