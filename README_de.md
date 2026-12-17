@@ -2,7 +2,7 @@
 
 > Shuffle durch deine liebsten Spotify-Artists und Genres — kein Algorithmus, nur deine Auswahl.
 
-[![Version](https://img.shields.io/badge/version-2.1.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.1.1-blue.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Vanilla JS](https://img.shields.io/badge/Gebaut%20mit-Vanilla%20JS-yellow)
 ![Spotify API](https://img.shields.io/badge/Spotify-Web%20API%20%2B%20SDK-1DB954)
@@ -307,7 +307,9 @@ Extended Quota (zum Entsperren der eingeschränkten APIs) erfordert seit 2025 25
 - **Kein externer Font-Request** — Verdana System-Schrift, kein Google Fonts
 - **OAuth 2.0 PKCE** — sicherster Flow für öffentliche Clients, kein Client Secret nötig
 - `config.js` ist in `.gitignore` — deine Client ID wird nie committed
-- **Sync-Server mit Anmeldung (v1.6.0)** — `ALLOWED_USERS` auf deine Spotify-User-ID setzen; die App schickt ihr Spotify-Token, der Server prüft es bei Spotify. Kein Extra-Passwort, nichts Geheimes in `config.js`
+- **Sync-Server mit Anmeldung (v1.6.0)** — `ALLOWED_USERS` auf deine Spotify-User-ID setzen; die App schickt ihr Spotify-Token, der Server prüft es bei Spotify. Kein Extra-Passwort, nichts Geheimes in `config.js`. **Seit v2.1.1 ist die API ohne `ALLOWED_USERS` gesperrt** (fail closed); `ALLOW_OPEN=1` öffnet sie nur für lokale Tests
+- **Gehärteter Server (v2.1.1)** — gespeicherte Daten werden auf Form und Obergrenzen geprüft, Listen-IDs können keine Objekt-Prototypen treffen, interne Fehler bleiben im Log, Login-Prüfungen pro Absender begrenzt (hinter dem Reverse Proxy: letzter `X-Forwarded-For`-Eintrag), CSP-/HSTS-/Permissions-Policy-Header, Container schreibgeschützt ohne Capabilities. Keine Server-Abhängigkeiten (nur Node-Standardbibliothek)
+- **Sicherheitslücke melden** — siehe [SECURITY.md](SECURITY.md)
 - **Content-Security-Policy** — nur eigene Skripte und das Spotify-SDK laufen; eingeschleuste Inline-Skripte werden blockiert
 - Alle Listen-Daten (Sync, Import, Speicher) werden geprüft; Bild-URLs und IDs werden vor der Anzeige abgesichert
 

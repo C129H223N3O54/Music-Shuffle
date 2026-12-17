@@ -2,7 +2,7 @@
 
 > Shuffle through your favorite Spotify artists and genres — no algorithm, just your picks.
 
-[![Version](https://img.shields.io/badge/version-2.1.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.1.1-blue.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Vanilla JS](https://img.shields.io/badge/Built%20with-Vanilla%20JS-yellow)
 ![Spotify API](https://img.shields.io/badge/Spotify-Web%20API%20%2B%20SDK-1DB954)
@@ -309,7 +309,9 @@ Extended Quota (required to unlock restricted APIs) now requires 250,000 monthly
 - **OAuth 2.0 PKCE** — most secure flow for public clients, no client secret needed
 - `config.js` is in `.gitignore` — your Client ID never gets committed
 - Blacklisted tracks and albums stored locally in `localStorage`
-- **Sync server login (v1.6.0)** — set `ALLOWED_USERS` to your Spotify user ID; the app sends its Spotify access token and the server checks it against Spotify. No extra password, nothing secret in `config.js`
+- **Sync server login (v1.6.0)** — set `ALLOWED_USERS` to your Spotify user ID; the app sends its Spotify access token and the server checks it against Spotify. No extra password, nothing secret in `config.js`. **Since v2.1.1 the API is locked without `ALLOWED_USERS`** (fail closed); `ALLOW_OPEN=1` opens it for local testing only
+- **Hardened server (v2.1.1)** — stored data is shape-checked with limits, list IDs can't hit object prototypes, internal errors stay in the log, login checks are rate-limited per client (behind a reverse proxy: last `X-Forwarded-For` entry), CSP/HSTS/Permissions-Policy headers, container read-only without capabilities. No server dependencies (Node standard library only)
+- **Reporting a vulnerability** — see [SECURITY.md](SECURITY.md)
 - **Content Security Policy** — only own scripts and the Spotify SDK may run; injected inline scripts are blocked
 - All list data (sync, import, storage) is validated; image URLs and IDs are escaped before rendering
 

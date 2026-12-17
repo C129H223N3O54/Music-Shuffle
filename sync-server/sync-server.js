@@ -87,6 +87,9 @@ const JOB_MIN_INTERVAL  = Number(process.env.JOB_MIN_INTERVAL_MS) >= 0 && proces
 // Wie lange ein bestätigter Login gemerkt wird (Standard 10 min; kürzer nur für Tests)
 const AUTH_TTL = Number(process.env.AUTH_TTL_MS) > 0 ? Number(process.env.AUTH_TTL_MS) : 10 * 60000;
 const AUTH_ENABLED    = ALLOWED_USERS.length > 0;
+// v2.1.1: ohne ALLOWED_USERS ist die API gesperrt (fail closed) — offen nur mit ausdrücklichem ALLOW_OPEN=1
+// (lokale Tests/Entwicklung). Vorher lief sie dann offen für jeden, der die Adresse kennt.
+const ALLOW_OPEN      = process.env.ALLOW_OPEN === '1';
 
 // Album- und Songlisten höchstens 30 Tage (Spotify Developer Terms IV.3, v2.0.0: Inhalte nicht dauerhaft
 // speichern). Die App fragt nach 7 bzw. 21 Tagen neu; scheitert das, gilt der alte Stand bis Tag 30.
@@ -244,6 +247,8 @@ const SECURITY_HEADERS = {
   'Cache-Control': 'no-store',
   'Referrer-Policy': 'no-referrer',
   'Cross-Origin-Resource-Policy': 'cross-origin',
+  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'", // API liefert nur JSON
+  'Strict-Transport-Security': 'max-age=15552000',
 };
 
 function corsHeaders(req) {
@@ -292,6 +297,15 @@ function readBody(req) {
 
 const isPlainObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isSpotifyId   = v => typeof v === 'string' && /^[A-Za-z0-9]{1,64}$/.test(v);
+// v2.1.1: gespeicherte Daten grob prüfen (Form + Obergrenzen) statt beliebiges JSON abzulegen
+const LIMITS = { lists: 10000, plays: 200000, blacklist: 50000 };
+const isListId = v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v) && !['__proto__', 'constructor', 'prototype'].includes(v);
+function validLists(a) {
+  return Array.isArray(a) && a.length <= LIMITS.lists
+    && a.every(l => isPlainObject(l) && isListId(l.id) && typeof l.name === 'string' && l.name.length <= 500);
+}
+const validPlays = a => Array.isArray(a) && a.length <= LIMITS.plays && a.every(isPlainObject);
+const validBlacklist = a => Array.isArray(a) && a.length <= LIMITS.blacklist && a.every(b => isSpotifyId(b) || (isPlainObject(b) && isSpotifyId(b.id)));
 
 // ── ANMELDUNG ÜBER SPOTIFY ────────────────────────────────
 // Token → Spotify-User wird 10 min gemerkt (ungültige Tokens 1 min), damit nicht
@@ -300,6 +314,10 @@ const isSpotifyId   = v => typeof v === 'string' && /^[A-Za-z0-9]{1,64}$/.test(v
 const crypto = require('crypto');
 const _authCache = new Map();
 let _verifyWindow = { start: 0, count: 0 };
+// v2.1.1: zusätzlich pro Absender (10/min) — sonst kann ein Fremder mit Zufalls-Tokens das gemeinsame
+// Budget leerräumen, und das neue Token des echten Nutzers wird nicht mehr geprüft (Aussperren)
+const VERIFY_PER_CLIENT = 10, VERIFY_GLOBAL = 60;
+const _verifyByClient = new Map();
 
 // ── SPOTIFY-STÖRUNG BEI DER LOGIN-PRÜFUNG — v1.9.2 ─────────
 // Spotify sperrt pro Freigabe, nicht die ganze App: Am 08.12.2026 war der Server-Zugang
@@ -307,7 +325,7 @@ let _verifyWindow = { start: 0, count: 0 };
 // bremst die Login-Prüfung deshalb nicht. Antwortet /v1/me selbst mit 429/5xx oder gar
 // nicht, gelten Logins, die in den letzten 2 h bestätigt wurden, weiter (dann höchstens
 // eine Nachfrage pro Minute und Token).
-async function verifySpotifyToken(token) {
+async function verifySpotifyToken(token, client = '') {
   const key = crypto.createHash('sha256').update(token).digest('hex');
   const hit = _authCache.get(key);
   const now = Date.now();
@@ -317,8 +335,10 @@ async function verifySpotifyToken(token) {
     return { status: 503 }; // nicht cachen
   };
 
-  if (now - _verifyWindow.start > 60000) _verifyWindow = { start: now, count: 0 };
-  if (++_verifyWindow.count > 30) return { status: 429 };
+  if (now - _verifyWindow.start > 60000) { _verifyWindow = { start: now, count: 0 }; _verifyByClient.clear(); }
+  const mine = (_verifyByClient.get(client) || 0) + 1;
+  if (_verifyByClient.size < 10000) _verifyByClient.set(client, mine);
+  if (mine > VERIFY_PER_CLIENT || ++_verifyWindow.count > VERIFY_GLOBAL) return { status: 429 };
 
   let result;
   try {
@@ -341,10 +361,19 @@ async function verifySpotifyToken(token) {
 }
 
 async function authenticate(req) {
-  if (!AUTH_ENABLED) return { status: 200, user: null };
+  if (!AUTH_ENABLED) return ALLOW_OPEN ? { status: 200, user: null } : { status: 503, code: 'NO_ALLOWED_USERS' };
   const m = /^Bearer\s+([A-Za-z0-9._~+\/=-]{20,2048})$/.exec(req.headers.authorization || '');
   if (!m) return { status: 401 };
-  return verifySpotifyToken(m[1]);
+  return verifySpotifyToken(m[1], clientKey(req));
+}
+
+// Absender für das Prüf-Budget: hinter dem Reverse Proxy (Verbindung von localhost/privatem Netz)
+// der letzte Eintrag in X-Forwarded-For — den setzt der Proxy selbst, davor kann der Client fälschen.
+const PRIVATE_IP = /^(::1|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::ffff:(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|f[cd])/i;
+function clientKey(req) {
+  const addr = req.socket?.remoteAddress || '';
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean);
+  return (PRIVATE_IP.test(addr) && xff.length ? xff[xff.length - 1] : addr).slice(0, 64);
 }
 
 const AUTH_ERRORS = {
@@ -353,6 +382,7 @@ const AUTH_ERRORS = {
   429: 'Zu viele Anmeldeversuche — bitte kurz warten',
   503: 'Spotify zur Prüfung der Anmeldung nicht erreichbar',
 };
+const NO_USERS_ERROR = 'Sync-Server gesperrt: ALLOWED_USERS ist nicht gesetzt (data/.env, siehe DEPLOY.md)';
 
 // ── WEB-APP AUSLIEFERN ────────────────────────────────────
 const MIME = {
@@ -364,6 +394,10 @@ const STATIC_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
+  // Die volle CSP steht im <meta> von index.html; frame-ancestors geht nur als Header (v2.1.1)
+  'Content-Security-Policy': "frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+  'Strict-Transport-Security': 'max-age=15552000',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
 };
 
 function sendStatic(req, res, file, { cache = 'no-cache' } = {}) {
@@ -428,7 +462,7 @@ const server = http.createServer(async (req, res) => {
 
     // ── Health: ohne Anmeldung nur Status/Version, mit Anmeldung alle Zähler
     if (req.method === 'GET' && pathname === '/api/health') {
-      if (auth.status !== 200) return sendJSON(req, res, 200, { status: 'ok', version: VERSION, auth: AUTH_ENABLED ? 'on' : 'off' });
+      if (auth.status !== 200) return sendJSON(req, res, 200, { status: 'ok', version: VERSION, auth: AUTH_ENABLED ? 'on' : ALLOW_OPEN ? 'off' : 'missing' });
       const data      = loadData();
       const stats     = loadStats();
       const blacklist = loadBlacklist();
@@ -436,7 +470,7 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(req, res, 200, {
         status: 'ok',
         version: VERSION,
-        auth:         AUTH_ENABLED ? 'on' : 'off',
+        auth:         AUTH_ENABLED ? 'on' : ALLOW_OPEN ? 'off' : 'missing',
         lists:        data.lists?.length || 0,
         plays:        stats.plays?.length || 0,
         blacklist:    blacklist.blacklist?.length || 0,
@@ -449,7 +483,7 @@ const server = http.createServer(async (req, res) => {
 
     // ── Alles andere nur mit gültiger Anmeldung
     if (pathname.startsWith('/api/') && auth.status !== 200) {
-      return sendJSON(req, res, auth.status, { error: AUTH_ERRORS[auth.status] || 'Nicht erlaubt' });
+      return sendJSON(req, res, auth.status, auth.code === 'NO_ALLOWED_USERS' ? { error: NO_USERS_ERROR, code: auth.code } : { error: AUTH_ERRORS[auth.status] || 'Nicht erlaubt' });
     }
 
     // ── Listen
@@ -457,7 +491,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET') return sendJSON(req, res, 200, loadData());
       if (req.method === 'POST') {
         const body = await readBody(req);
-        if (!Array.isArray(body.lists)) return sendJSON(req, res, 400, { error: 'Invalid data — lists array required' });
+        if (!validLists(body.lists)) return sendJSON(req, res, 400, { error: 'Invalid data — lists array required (id, name)' });
         const ok = saveData({ lists: body.lists });
         return sendJSON(req, res, ok ? 200 : 500, ok ? { success: true, count: body.lists.length } : { error: 'Speichern fehlgeschlagen' });
       }
@@ -469,7 +503,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET') return sendJSON(req, res, 200, loadStats());
       if (req.method === 'POST') {
         const body = await readBody(req);
-        if (!Array.isArray(body.plays) || typeof body.shuffles !== 'number') {
+        if (!validPlays(body.plays) || !Number.isFinite(body.shuffles) || body.shuffles < 0) {
           return sendJSON(req, res, 400, { error: 'Invalid data — plays array and shuffles number required' });
         }
         const ok = saveStats({ plays: body.plays, shuffles: body.shuffles });
@@ -593,7 +627,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/playlist-memory') {
       const listId = query.get('listId') || '';
       if (req.method === 'GET') {
-        if (!listId || listId.length > 64) return sendJSON(req, res, 400, { error: 'listId fehlt' });
+        if (!isListId(listId)) return sendJSON(req, res, 400, { error: 'listId fehlt' });
         return sendJSON(req, res, 200, { listId, ...memory.get(listId, query.get('playlistId')) });
       }
       if (req.method === 'POST') {
@@ -602,7 +636,7 @@ const server = http.createServer(async (req, res) => {
         return sendJSON(req, res, ok ? 200 : 400, ok ? { success: true, songs: memory.get(b.listId).songs } : { error: 'listId fehlt' });
       }
       if (req.method === 'DELETE') {
-        if (!listId || listId.length > 64) return sendJSON(req, res, 400, { error: 'listId fehlt' });
+        if (!isListId(listId)) return sendJSON(req, res, 400, { error: 'listId fehlt' });
         memory.reset(listId);
         return sendJSON(req, res, 200, { success: true, songs: 0 });
       }
@@ -613,7 +647,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET') return sendJSON(req, res, 200, loadBlacklist());
       if (req.method === 'POST') {
         const body = await readBody(req);
-        if (!Array.isArray(body.blacklist)) return sendJSON(req, res, 400, { error: 'Invalid data — blacklist array required' });
+        if (!validBlacklist(body.blacklist)) return sendJSON(req, res, 400, { error: 'Invalid data — blacklist array of track IDs required' });
         const ok = saveBlacklist({ blacklist: body.blacklist });
         return sendJSON(req, res, ok ? 200 : 500, ok ? { success: true, count: body.blacklist.length } : { error: 'Speichern fehlgeschlagen' });
       }
@@ -621,7 +655,11 @@ const server = http.createServer(async (req, res) => {
 
     sendJSON(req, res, 404, { error: 'Not found' });
   } catch (err) {
-    sendJSON(req, res, err.message === 'Body too large' ? 413 : 400, { error: err.message });
+    // Nur bekannte Fehler beim Namen nennen, interne Details (Stacktraces, Feldnamen) bleiben im Log (v2.1.1)
+    if (err.message === 'Body too large') return sendJSON(req, res, 413, { error: 'Body too large' });
+    if (err.message === 'Invalid JSON') return sendJSON(req, res, 400, { error: 'Invalid JSON' });
+    console.error(`[Sync] Fehler bei ${req.method} ${pathname}:`, err?.stack || err);
+    sendJSON(req, res, 500, { error: 'Interner Fehler' });
   }
 });
 
@@ -631,7 +669,8 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`[Sync] Health: http://localhost:${PORT}/api/health`);
   console.log(WEB_DIR ? `[Sync] Web-App v${VERSION}: http://localhost:${PORT}${WEB_BASE} (aus ${WEB_DIR})` : '[Sync] Ohne Web-App (WEB_DIR nicht gesetzt)');
   if (AUTH_ENABLED) console.log(`[Sync] Anmeldung aktiv — erlaubte Spotify-User: ${ALLOWED_USERS.join(', ')}`);
-  else console.warn('[Sync] ⚠ WARNUNG: ALLOWED_USERS nicht gesetzt — jeder, der die URL kennt, kann Daten lesen, ändern und löschen!');
+  else if (ALLOW_OPEN) console.warn('[Sync] ⚠ WARNUNG: ALLOW_OPEN=1 ohne ALLOWED_USERS — jeder, der die URL kennt, kann Daten lesen, ändern und löschen!');
+  else console.error('[Sync] ⚠ ALLOWED_USERS nicht gesetzt — Sync-API gesperrt. In data/.env eintragen (siehe DEPLOY.md).');
   if (ALLOWED_ORIGINS.includes('*')) console.warn('[Sync] ⚠ ALLOWED_ORIGINS nicht gesetzt — CORS für alle Webseiten offen');
   const g = grant.status();
   console.log(g.connected ? `[Sync] Server-Zugang zu Spotify: verbunden (${g.user})` : '[Sync] Server-Zugang zu Spotify: nicht verbunden (Playlist für unterwegs läuft dann im Browser)');
