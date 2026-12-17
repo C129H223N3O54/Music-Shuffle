@@ -516,6 +516,8 @@ const SpotifyAPI = (() => {
     /\bunplugged\b/i, /\bin concert\b/i,
   ];
   const RE_COMMENTARY = /\b(commentary|kommentar)\b/i;
+  // Intros (v2.1.0): „Intro", „Intro - Xyz", „Xyz (Intro)", „Intro / Song" — Wortgrenze, „Introduction" bleibt
+  const RE_INTRO = /\bintro\b/i;
 
   // Veröffentlichungsdatum als vergleichbarer Text: „2026" → „2026-12-31", „2026-05" → „2026-05-31"
   function _releaseEnd(d) { d = String(d || ''); return d.length === 4 ? d + '-12-31' : d.length === 7 ? d + '-31' : d; }
@@ -546,6 +548,7 @@ const SpotifyAPI = (() => {
       // z.B. "The Nexus - Commentary" auf "The Nexus (Commentary)"
       r = r.filter(t => !RE_COMMENTARY.test(t.name || '') && !RE_COMMENTARY.test(t.album?.name || ''));
     }
+    if (filters.noIntro) r = r.filter(t => !RE_INTRO.test(t.name || ''));
     if (filters.noInstrumental) {
       r = r.filter(t => {
         const n = (t.name||'').toLowerCase();

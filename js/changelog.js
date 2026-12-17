@@ -7,6 +7,15 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '2.1.0',
+    date: '2026-12-17',
+    label: { de: 'Intro-Filter', en: 'Intro Filter' },
+    added: {
+      de: ['Filter „Keine Intros“ (pro Liste) — blendet Tracks mit „Intro“ im Titel aus, z.B. „Intro“, „Intro - Der Anfang“ oder „Nachtflug (Intro)“. „Introduction“ bleibt. Gilt für Shuffle, Queue und die Playlist für unterwegs'],
+      en: ['"No intros" filter (per list) — hides tracks with "Intro" in the title, e.g. "Intro", "Intro - The Beginning" or "Night Flight (Intro)". "Introduction" stays. Applies to shuffle, queue and the playlist to go'],
+    },
+  },
+  {
     version: '2.0.1',
     date: '2026-12-15',
     label: { de: 'Umbenannte Playlist bleibt', en: 'Renamed Playlist Stays' },

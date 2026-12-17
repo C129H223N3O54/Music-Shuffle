@@ -449,6 +449,7 @@ function bindAllEvents() {
   document.getElementById('filter-no-acoustic').addEventListener('change', saveFilters);
   document.getElementById('filter-no-orchestral').addEventListener('change', saveFilters);
   document.getElementById('filter-no-commentary').addEventListener('change', saveFilters);
+  document.getElementById('filter-no-intro').addEventListener('change', saveFilters);
   document.getElementById('filter-artist-repeat-limit').addEventListener('change', saveFilters);
   document.getElementById('filter-no-repeat').addEventListener('change', saveFilters);
   document.getElementById('filter-year-from').addEventListener('change', saveFilters);

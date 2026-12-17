@@ -544,6 +544,7 @@ function updateFiltersUI() {
   document.getElementById('filter-no-acoustic').checked = !!f.noAcoustic;
   document.getElementById('filter-no-orchestral').checked = !!f.noOrchestral;
   document.getElementById('filter-no-commentary').checked = !!f.noCommentary;
+  document.getElementById('filter-no-intro').checked = !!f.noIntro;
   const repeatLimit = document.getElementById('filter-artist-repeat-limit');
   if (repeatLimit) repeatLimit.value = f.artistRepeatLimit ?? 3;
   document.getElementById('filter-no-repeat').checked = f.noRepeat !== false;
@@ -570,6 +571,7 @@ function saveFilters() {
     noAcoustic:      document.getElementById('filter-no-acoustic').checked,
     noOrchestral:    document.getElementById('filter-no-orchestral').checked,
     noCommentary:    document.getElementById('filter-no-commentary').checked,
+    noIntro:         document.getElementById('filter-no-intro').checked,
     artistRepeatLimit: parseInt(document.getElementById('filter-artist-repeat-limit').value, 10) || 3,
     noRepeat:          document.getElementById('filter-no-repeat').checked,
     yearFrom:        parseInt(document.getElementById('filter-year-from').value, 10) || null,
@@ -592,6 +594,7 @@ function updateFiltersBadge(f) {
   if (f.noAcoustic)      n++;
   if (f.noOrchestral)    n++;
   if (f.noCommentary)    n++;
+  if (f.noIntro)         n++;
   if (f.noRepeat === false) n++; // zählt wenn deaktiviert (ungewöhnlich)
   if (f.artistRepeatLimit && f.artistRepeatLimit !== 3) n++;
   if (f.yearFrom)        n++;
