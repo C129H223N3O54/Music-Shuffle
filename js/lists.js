@@ -179,7 +179,7 @@ async function renderTrackStatus(artistId, artistName) {
   const list    = document.getElementById('trackstatus-list');
   const sub     = document.getElementById('trackstatus-sub');
   const played  = new Set(State.artistTrackHistory[artistId] || []);
-  const loading = (txt) => { list.innerHTML = `<p style="color:var(--text3);text-align:center;padding:20px">⏳ ${escHtml(txt)}</p>`; };
+  const loading = (txt) => { list.innerHTML = `<p class="msg-box msg-muted">⏳ ${escHtml(txt)}</p>`; };
   loading(I18N.t('msg_loading_tracks'));
   sub.textContent = '';
 
@@ -211,7 +211,7 @@ async function renderTrackStatus(artistId, artistName) {
       list.appendChild(item);
     });
   } catch (err) {
-    list.innerHTML = `<p style="color:var(--danger);padding:20px">${escHtml(I18N.t('msg_error', { error: err.message }))}</p>`;
+    list.innerHTML = `<p class="msg-box msg-error">${escHtml(I18N.t('msg_error', { error: err.message }))}</p>`;
   }
 }
 
@@ -225,7 +225,7 @@ async function showAlbumBrowser(artistId, artistName) {
   modal.dataset.artistName = artistName;
   const grid = document.getElementById('album-browser-grid');
   const btn  = document.getElementById('confirm-album-browser');
-  grid.innerHTML = `<p style="color:var(--text3);text-align:center;padding:20px">${escHtml(I18N.t('msg_loading_discography'))}</p>`;
+  grid.innerHTML = `<p class="msg-box msg-muted">${escHtml(I18N.t('msg_loading_discography'))}</p>`;
   btn.disabled   = true;
   btn.textContent = I18N.t('msg_add');
   modal.classList.remove('hidden');
@@ -274,7 +274,7 @@ async function showAlbumBrowser(artistId, artistName) {
       grid.appendChild(card);
     });
   } catch (err) {
-    grid.innerHTML = `<p style="color:var(--danger);padding:20px">${escHtml(I18N.t('msg_error', { error: err.message }))}</p>`;
+    grid.innerHTML = `<p class="msg-box msg-error">${escHtml(I18N.t('msg_error', { error: err.message }))}</p>`;
   }
 }
 
@@ -519,8 +519,8 @@ function showGenreResults(query, resultsEl) {
     item.className = 'search-result-item';
     const sel = existing.has(genre);
     item.innerHTML = `
-      <div style="display:flex;align-items:center;gap:8px;width:100%">
-        <div style="width:18px;height:18px;border-radius:50%;border:2px solid ${sel?'var(--accent)':'var(--border)'};background:${sel?'var(--accent)':'transparent'};display:flex;align-items:center;justify-content:center;flex-shrink:0">
+      <div class="genre-opt">
+        <div class="genre-radio${sel ? ' sel' : ''}">
           ${sel?'<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" width="10" height="10"><polyline points="20 6 9 17 4 12"/></svg>':''}
         </div>
         <span class="search-result-name">${escHtml(genre)}</span>

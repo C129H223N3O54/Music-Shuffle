@@ -100,10 +100,10 @@ function renderShuffleLog() {
     item.className = 'track-item';
     const time = new Date(entry.ts).toLocaleTimeString('de-DE', { hour:'2-digit', minute:'2-digit', second:'2-digit' });
     item.innerHTML = `
-      <span class="track-item-num" style="font-size:0.7rem;min-width:38px">${time}</span>
+      <span class="track-item-num log-time">${escHtml(time)}</span>
       <div class="track-item-info">
         <div class="track-item-name">${escHtml(entry.trackName)}</div>
-        <div style="font-size:0.72rem;color:var(--text3);margin-top:2px">${escHtml(entry.artistName)} &nbsp;<span style="color:var(--accent);font-weight:600">${escHtml(entry.reason)}</span></div>
+        <div class="log-sub">${escHtml(entry.artistName)} &nbsp;<span class="log-reason">${escHtml(entry.reason)}</span></div>
       </div>
       <div class="track-item-actions">${spotifyLink('track', entry.trackId, 'track-item-sp')}</div>`;
     list.appendChild(item);
@@ -150,11 +150,18 @@ function renderStatsBarsWithArtist(id, counts, artists, limit, ids = {}) {
   el.innerHTML = sorted.map(([name, count]) => `
     <div class="stat-bar-item">
       <div class="stat-bar-label">
-        <span title="${escHtml(name)}">${escHtml(name)}${artists[name]?`<span style="color:var(--text3);font-weight:400"> · ${escHtml(artists[name])}</span>`:''}</span>
-        <span style="flex-shrink:0">${spotifyLink('track', ids[name], 'stat-sp')}${count}×</span>
+        <span title="${escHtml(name)}">${escHtml(name)}${artists[name]?`<span class="stat-artist"> · ${escHtml(artists[name])}</span>`:''}</span>
+        <span class="stat-count">${spotifyLink('track', ids[name], 'stat-sp')}${count}×</span>
       </div>
-      <div class="stat-bar-track"><div class="stat-bar-fill" style="width:${(count/max*100).toFixed(1)}%"></div></div>
+      <div class="stat-bar-track"><div class="stat-bar-fill" data-pct="${(count/max*100).toFixed(1)}"></div></div>
     </div>`).join('');
+  _applyBarSizes(el);
+}
+
+// Balkengrößen per CSSOM statt style-Attribut (CSP ohne 'unsafe-inline', v2.1.2)
+function _applyBarSizes(el) {
+  el.querySelectorAll('[data-pct]').forEach(b => { b.style.width = `${Number(b.dataset.pct) || 0}%`; });
+  el.querySelectorAll('[data-hpct]').forEach(b => { b.style.height = `${Number(b.dataset.hpct) || 0}%`; });
 }
 
 function renderStatsBars(id, counts, limit, ids = {}) {
@@ -165,8 +172,9 @@ function renderStatsBars(id, counts, limit, ids = {}) {
   el.innerHTML = sorted.map(([name, count]) => `
     <div class="stat-bar-item">
       <div class="stat-bar-label"><span>${escHtml(name)}</span><span>${spotifyLink('artist', ids[name], 'stat-sp')}${count}×</span></div>
-      <div class="stat-bar-track"><div class="stat-bar-fill" style="width:${(count/max*100).toFixed(1)}%"></div></div>
+      <div class="stat-bar-track"><div class="stat-bar-fill" data-pct="${(count/max*100).toFixed(1)}"></div></div>
     </div>`).join('');
+  _applyBarSizes(el);
 }
 
 function renderSessionsChart(plays) {
@@ -176,7 +184,8 @@ function renderSessionsChart(plays) {
   const now   = Date.now();
   plays.forEach(p => { const w = Math.floor((now - p.ts) / (7 * 86400000)); if (w < 8) weeks[7-w]++; });
   const max = Math.max(...weeks, 1);
-  el.innerHTML = weeks.map((v, i) => `<div class="stats-chart-bar" style="height:${(v/max*100).toFixed(1)}%" title="${escHtml(I18N.t('msg_week', { n: i + 1, songs: v }))}"></div>`).join('');
+  el.innerHTML = weeks.map((v, i) => `<div class="stats-chart-bar" data-hpct="${(v/max*100).toFixed(1)}" title="${escHtml(I18N.t('msg_week', { n: i + 1, songs: v }))}"></div>`).join('');
+  _applyBarSizes(el);
 }
 
 // ── KEYBOARD ──────────────────────────────────────────────────────────────────
@@ -342,25 +351,25 @@ function showChangelog() {
     const changed = entry.changed?.[lang] || entry.changed?.en || [];
     const fixed   = entry.fixed?.[lang]   || entry.fixed?.en   || [];
     const removed = entry.removed?.[lang] || entry.removed?.en || [];
-    const MARK = { 'var(--accent)': '+', '#f0a500': '~', '#e74c3c': '✓', 'var(--text3)': '−' };
-    const section = (title, items, color) => items.length ? `
-      <div style="font-size:0.75rem;font-weight:700;color:var(--text2);margin:10px 0 6px;text-transform:uppercase;letter-spacing:0.05em">${title}</div>
-      <ul style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:4px">
-        ${items.map(i => `<li style="display:flex;gap:8px;font-size:0.8rem;color:var(--text2)"><span style="color:${color};flex-shrink:0">${MARK[color] || '•'}</span><span>${escHtml(i)}</span></li>`).join('')}
+    const MARK = { added: '+', changed: '~', fixed: '✓', removed: '−' };
+    const section = (type, items) => items.length ? `
+      <div class="cl-sec-title">${escHtml(L[type])}</div>
+      <ul class="cl-list">
+        ${items.map(i => `<li class="cl-item"><span class="cl-mark cl-${type}">${MARK[type]}</span><span>${escHtml(i)}</span></li>`).join('')}
       </ul>` : '';
     return `
-      <div style="margin-bottom:24px">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
-          <span style="font-size:1rem;font-weight:800;color:var(--text)">v${entry.version}</span>
-          <span style="font-size:0.75rem;color:var(--accent);font-weight:700;background:var(--accent-glow);padding:2px 8px;border-radius:20px">${escHtml(label)}</span>
-          <span style="font-size:0.72rem;color:var(--text3);margin-left:auto">${entry.date}</span>
+      <div class="cl-entry">
+        <div class="cl-head">
+          <span class="cl-ver">v${escHtml(entry.version)}</span>
+          <span class="cl-label">${escHtml(label)}</span>
+          <span class="cl-date">${escHtml(entry.date)}</span>
         </div>
-        ${section(L.added,   added,   'var(--accent)')}
-        ${section(L.changed, changed, '#f0a500')}
-        ${section(L.fixed,   fixed,   '#e74c3c')}
-        ${section(L.removed, removed, 'var(--text3)')}
+        ${section('added',   added)}
+        ${section('changed', changed)}
+        ${section('fixed',   fixed)}
+        ${section('removed', removed)}
       </div>`;
-  }).join('<hr style="border:none;border-top:1px solid var(--border);margin:16px 0">');
+  }).join('<hr class="cl-sep">');
 
   modal.classList.remove('hidden');
 }

@@ -906,6 +906,49 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     await context.close();
   }
 
+  // U45 Strenge CSP (v2.1.2, Report-Only-Header des Servers): App + gerenderte Vorlagen ohne einen einzigen Verstoß
+  //     (keine Inline-Styles mehr, nur erlaubte Verbindungen); die durchgesetzte CSP aus index.html gilt weiter
+  {
+    const D2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-ui-csp-'));
+    const P2 = SYNC_PORT + 7;
+    fs.writeFileSync(path.join(D2, 'config.js'), `window.SPOTIFY_CONFIG = {\n  clientId: 'abcdef0123456789',\n  syncUrl: 'http://127.0.0.1:${P2}',\n};\n`);
+    const s2 = spawn(process.execPath, [path.join(ROOT, 'sync-server', 'sync-server.js')], { stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, PORT: String(P2), ALLOW_OPEN: '1', WEB_DIR: ROOT, DATA_DIR: D2, CONFIG_FILE: path.join(D2, 'config.js'),
+        DATA_FILE: path.join(D2, 'lists.json'), STATS_FILE: path.join(D2, 'stats.json'), CACHE_FILE: path.join(D2, 'cache.json'),
+        BLACKLIST_FILE: path.join(D2, 'blacklist.json'), TRACKS_FILE: path.join(D2, 'tracks.json'), HISTORY_FILE: path.join(D2, 'track-history.json'),
+        GRANT_FILE: path.join(D2, 'grant.json'), JOB_FILE: path.join(D2, 'job.json'), TEST_HOOKS: '1' } });
+    await new Promise((res, rej) => { s2.stdout.on('data', d => { if (String(d).includes('läuft auf Port')) res(); }); setTimeout(() => rej(new Error('CSP-Server Timeout')), 5000); });
+    const ctx2 = await browser.newContext({ serviceWorkers: 'block' });
+    const pg = await ctx2.newPage();
+    await pg.addInitScript(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(`${e.disposition} ${e.effectiveDirective} ${e.blockedURI} ${e.sample || ''}`.trim())); });
+    await pg.route('https://**', r => r.abort());
+    const resp = await pg.goto(`http://127.0.0.1:${P2}/music-shuffle/`);
+    const header = resp.headers()['content-security-policy-report-only'] || '';
+    await pg.waitForTimeout(800);
+    await pg.evaluate(async () => {
+      const tryIt = f => { try { f(); } catch (e) { window.__csp.push('Testfehler ' + e.message); } };
+      tryIt(() => showChangelog());
+      tryIt(() => { State.shuffleLog = [{ ts: Date.now(), trackName: 'T', artistName: 'A', reason: 'R', trackId: 'x1' }]; renderShuffleLog(); });
+      tryIt(() => { renderStatsBarsWithArtist('stats-top-songs', { S1: 4, S2: 2 }, { S1: 'Band' }, 5, { S1: 'x1' }); renderStatsBars('artist-stats-songs', { S1: 3 }, 5); renderSessionsChart([{ ts: Date.now() }]); });
+      tryIt(() => { const r = document.createElement('div'); document.body.appendChild(r); _allGenres = ['metal']; State.lists = [{ id: 'l', name: 'L', artists: [], albums: [], genres: ['metal'], filters: defaultFilters() }]; State.activeListId = 'l'; showGenreResults('', r); });
+      tryIt(() => document.body.appendChild(createTrackItem({ id: 'x1', name: 'Song', artist: 'Band', explicit: true }, 1, [{ icon: '✕', title: 'x', action() {} }])));
+      await fetch(`${Sync.url}/api/health`); // Sync-Server aus config.js ist erlaubt
+    });
+    await pg.waitForTimeout(300);
+    const v = await pg.evaluate(() => window.__csp);
+    const bar = await pg.evaluate(() => document.querySelector('#stats-top-songs .stat-bar-fill')?.style.width);
+    // Gegenprobe: ein eingeschleustes style-Attribut muss als Verstoß auffallen
+    await pg.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<p style="color:red">x</p>'));
+    await pg.waitForTimeout(300);
+    const control = await pg.evaluate(() => window.__csp.filter(x => /style-src/.test(x)).length);
+    await ctx2.close();
+    s2.kill('SIGTERM'); await new Promise(r => s2.on('exit', r));
+    fs.rmSync(D2, { recursive: true, force: true });
+    check('U45 Strenge CSP (Report-Only): kein Verstoß bei App-Start und Vorlagen, Sync-Adresse aus config.js erlaubt, Balken per CSSOM',
+      /style-src 'self'(;|$)/.test(header) && header.includes(`http://127.0.0.1:${P2}`) && v.length === 0 && bar === '100%' && control === 1,
+      `Verstöße ${v.length}: ${v.slice(0, 5).join(' | ')}; Gegenprobe erkannt ${control}; Balken ${bar}; Header „${header.slice(0, 120)}…"`);
+  }
+
   await browser.close(); web.close();
   sync.kill('SIGTERM'); await new Promise(r => sync.on('exit', r));
   try { fs.rmSync(DIR, { recursive: true, force: true }); } catch {}

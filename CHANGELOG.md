@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.2] — 2026-12-17 — Stricter CSP (trial)
+
+### Changed
+- **No inline styles any more** — all 61 `style="…"` attributes in `index.html` and the JS templates moved to classes / ID rules in `style.css`; bar sizes in the stats are set via CSSOM (`_applyBarSizes`). Computed styles of all 1,528 elements compared before/after: identical.
+- **Stricter CSP as `Content-Security-Policy-Report-Only`** (sent by the server with `index.html`, `strictCsp()`): `style-src 'self'` (no `'unsafe-inline'`), `connect-src` only `'self'`, `api.spotify.com`, `accounts.spotify.com` and the `syncUrl` from `data/config.js`, `frame-src` only `sdk.scdn.co`, `frame-ancestors 'none'`. Violations are reported in the browser console; the enforced CSP in `index.html` is unchanged. Next step: enforce it once real use (Spotify player) shows no violations.
+- Release workflow: `actions/checkout` pinned to a commit SHA (v4.4.0).
+
+### Tests
+- `U45` strict CSP: zero violations on app start and all templates, sync address from `config.js` allowed, control check detects an injected inline style.
+
+---
+
 ## [2.1.1] — 2026-12-17 — Security Hardening
 
 Review against the CWE Top 25 (XSS, injection, path traversal, missing authorization, CSRF, information exposure, …).
