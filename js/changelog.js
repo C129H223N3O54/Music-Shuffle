@@ -7,6 +7,17 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '2.1.6',
+    date: '2026-12-18',
+    label: { de: 'Wartbarkeit 3/4: Server aufgeteilt', en: 'Maintainability 3/4: Server split' },
+    changed: {
+      de: ['Interner Umbau ohne sichtbare Änderung: Der Sync-Server ist in kleine, klar abgegrenzte Module aufgeteilt (vorher eine Datei mit 730 Zeilen)',
+           'Bei jeder Änderung wird jetzt auch das Docker-Image gebaut und wie auf der NAS gestartet und geprüft — ein kaputtes Update fällt auf, bevor es die NAS erreicht'],
+      en: ['Internal rework without visible change: the sync server is split into small, clearly separated modules (before: one file with 730 lines)',
+           'Every change now also builds the Docker image, starts it like on the NAS and checks it — a broken update shows up before it reaches the NAS'],
+    },
+  },
+  {
     version: '2.1.5',
     date: '2026-12-18',
     label: { de: 'Wartbarkeit 2/4: Logik und Oberfläche getrennt', en: 'Maintainability 2/4: Logic and UI split' },

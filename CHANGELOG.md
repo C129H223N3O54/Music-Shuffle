@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.6] — 2026-12-18 — Maintainability 3/4: Server split
+
+### Changed
+- **`sync-server.js` (730 lines) split into modules**; the entry point (191 lines) only wires them together:
+  - `lib/config.js` (environment → frozen config), `lib/json-file.js` (read / atomic write — before copied five times), `lib/data-files.js`, `lib/cache-store.js`, `lib/validate.js`, `lib/http.js` (headers, CORS, JSON, body), `lib/auth.js` (Spotify login check, per-client budget), `lib/static.js` (web app, strict CSP), `lib/router.js` (route table).
+  - `routes/data.js` and `routes/playlist.js`: endpoints as `router.on('METHOD', '/api/…', handler)` instead of one long `if` chain.
+  - From `playlist-job.js` (612 → 412 lines): `playlist-memory.js`, `playlist-schedule.js`, `remote-plays.js`.
+  - Dependencies are passed in (factories), no module reads another's globals. Behaviour unchanged — all server tests pass unchanged.
+- `Dockerfile` copies the whole `sync-server/` folder, so new modules are always in the image.
+
+### Added
+- **CI builds and runs the Docker image** like on the NAS (`--read-only`, `--cap-drop ALL`, `no-new-privileges`, volume for `/data`) and runs `tests/docker-smoke.js`: version from `js/core.js`, every file `index.html` and the service worker need is served, strict CSP, API locked without login.
+
+---
+
 ## [2.1.5] — 2026-12-18 — Maintainability 2/4: Logic and UI split
 
 ### Changed

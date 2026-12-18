@@ -25,8 +25,10 @@ const SHARED_LOGIC = ['js/core.js', 'js/shuffle.js', 'js/playlist.js']; // reine
 const SANDBOX_ENV = ['localStorage', 'sessionStorage', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
   'AbortController', 'AbortSignal', 'URL', 'URLSearchParams', 'TextEncoder', 'TextDecoder', 'console', 'crypto', 'btoa', 'atob',
   'Sync'];
-const SERVER = ['sync-server/sync-server.js', 'sync-server/spotify-grant.js', 'sync-server/playlist-job.js',
-  '.github/scripts/release-notes.js'];
+// Alle Server-Module (v2.1.6: lib/, routes/) — neue Dateien sind automatisch dabei
+const listJs = dir => fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })
+  .flatMap(e => e.isDirectory() ? listJs(path.join(dir, e.name)) : e.name.endsWith('.js') ? [path.join(dir, e.name)] : []);
+const SERVER = [...listJs('sync-server'), '.github/scripts/release-notes.js'];
 const WORKER = ['service-worker.js'];
 
 // ── Top-Level-Namen der Browser-Skripte sammeln ─────────────────────────────

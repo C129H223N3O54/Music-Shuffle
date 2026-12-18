@@ -12,8 +12,9 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
-# Server (keine npm-Abhängigkeiten — nur Node-Standardmodule)
-COPY sync-server/sync-server.js sync-server/spotify-grant.js sync-server/playlist-job.js ./
+# Server (keine npm-Abhängigkeiten — nur Node-Standardmodule). Ganzer Ordner inkl. lib/ und
+# routes/ (v2.1.6) — neue Module sind so automatisch dabei; *.md schließt .dockerignore aus.
+COPY sync-server/ ./
 
 # Web-App (nur was der Browser braucht — config.js kommt aus /data)
 COPY index.html app.js i18n.js spotify-api.js service-worker.js manifest.json \

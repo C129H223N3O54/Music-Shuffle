@@ -39,3 +39,16 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Alle Testsuiten
         run: node tests/run-all.js
+      # Docker-Image bauen und so starten wie auf der NAS (docker-compose.yml): schreibgeschützt, ohne
+      # Capabilities, Daten im Volume. Fängt fehlende Dateien im Image und Start-Fehler ab (v2.1.6).
+      - name: Docker-Image bauen und wie auf der NAS starten
+        run: |
+          docker build -t music-shuffle:ci .
+          docker volume create ms-data
+          docker run -d --name ms -p 127.0.0.1:3001:3001 --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges:true --memory 512m -e ALLOWED_USERS=ci-test -v ms-data:/data music-shuffle:ci
+      - name: Rauchtest gegen das Image
+        run: node tests/docker-smoke.js http://127.0.0.1:3001
+      - name: Container-Log
+        if: always()
+        run: docker logs ms || true
