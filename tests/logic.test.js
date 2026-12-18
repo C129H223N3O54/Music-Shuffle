@@ -4,11 +4,13 @@
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const { check, report } = require('./harness');
 
-const SRC = fs.readFileSync(path.join(__dirname, '..', 'spotify-api.js'), 'utf8')
+// ES-Modul → Skript wie in der Server-Sandbox (v2.2.0)
+const { esmToScript } = require('../sync-server/lib/esm-script');
+const SRC = esmToScript(fs.readFileSync(path.join(__dirname, '..', 'spotify-api.js'), 'utf8'))
   .replace('const MIN_INTERVAL = 1000;', 'const MIN_INTERVAL = 0;'); // Drosselung im Test aus
 const SCRIPT = new vm.Script(SRC + ';this.SpotifyAPI = SpotifyAPI;');
 // Für die Drossel-Tests (L21–L23): echte Drossel, aber Zeiten im Millisekundenbereich
-const SCRIPT_THROTTLED = new vm.Script(fs.readFileSync(path.join(__dirname, '..', 'spotify-api.js'), 'utf8')
+const SCRIPT_THROTTLED = new vm.Script(esmToScript(fs.readFileSync(path.join(__dirname, '..', 'spotify-api.js'), 'utf8'))
   .replace('const MIN_INTERVAL = 1000;', 'const MIN_INTERVAL = 50;')
   .replace('const MAX_INTERVAL = 4000;', 'const MAX_INTERVAL = 200;')
   .replace('const LONG_BLOCK   = 60000;', 'const LONG_BLOCK   = 150;')
@@ -539,7 +541,7 @@ const pickN = async (api, n, args) => { const out = []; for (let i = 0; i < n; i
     const c = { document: { querySelectorAll: () => [], documentElement: {}, dispatchEvent() {} }, CustomEvent: class {},
       localStorage: { getItem: () => null, setItem() {} }, navigator: { language: 'de' }, console };
     vm.createContext(c);
-    vm.runInContext(fs.readFileSync(path.join(root, 'i18n.js'), 'utf8') + ';this.I18N = I18N;', c);
+    vm.runInContext(esmToScript(fs.readFileSync(path.join(root, 'i18n.js'), 'utf8')) + ';this.I18N = I18N;', c);
     const files = ['app.js', ...fs.readdirSync(path.join(root, 'js')).map(f => 'js/' + f)];
     const code = files.map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n')
       + fs.readFileSync(path.join(root, 'index.html'), 'utf8');

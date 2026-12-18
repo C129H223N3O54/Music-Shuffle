@@ -5,7 +5,7 @@
 
 'use strict';
 
-const I18N = (() => {
+export const I18N = (() => {
 
   const strings = {
     de: {

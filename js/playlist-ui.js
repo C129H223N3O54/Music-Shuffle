@@ -7,6 +7,26 @@
    ═══════════════════════════════════════════════════════ */
 'use strict';
 
+import { I18N } from '../i18n.js';
+import { SpotifyAPI } from '../spotify-api.js';
+import { LS, State, defaultFilters } from './core.js';
+import { Sync } from './sync.js';
+import { _buildPool, getBlacklistSet } from './shuffle.js';
+import { getActiveList } from './lists.js';
+import {
+  PLAYLIST_SIZE,
+  PLAYLIST_SIZES,
+  buildListPlaylistTracks,
+  linkedPlaylistRenamed,
+  listPlaylistName,
+  nextListPlaylistNo,
+  releasedAfterFor,
+  saveListPlaylist,
+} from './playlist.js';
+import { renderStats, showToast } from './ui.js';
+import { showLoginScreen } from '../app.js';
+
+
 
 // ── DIALOG + HINTERGRUND-CHIP ────────────────────────────────────────────────
 // „Im Hintergrund": Der Dialog verschwindet, die Erzeugung läuft weiter und ein Chip
@@ -36,7 +56,7 @@ const _lpJobActive = j => !!j && ['running', 'waiting', 'saving'].includes(j.sta
 const _lpApi = (method, path, body, timeout = 8000) => SpotifyAPI.syncFetch(path, { method, body, baseUrl: Sync.url, raw: true, timeout });
 // Wann es weitergeht — mit Tag und Restzeit. Spotify sperrt gern 24 h; „um 20:27 Uhr"
 // allein sah dann aus wie vergangen, obwohl morgen 20:27 gemeint war.
-function _lpWhen(ts) {
+export function _lpWhen(ts) {
   const de = I18N.getLang() === 'de', locale = de ? 'de-DE' : 'en-GB';
   const ms = ts - Date.now();
   if (!ts || ms < 30000) return I18N.t('lp_when_soon');
@@ -107,7 +127,7 @@ function _lpSetModal(open) {
 // Listen-Menü: neuen Durchlauf für die aktive Liste vorbereiten — läuft schon einer
 // (Browser oder Server) oder ist ein Ergebnis noch nicht abgehakt, wird der gezeigt.
 // opts.target: nach „Server verbinden" mit der vorher gewählten Option zurück
-function openListPlaylistDialog(opts) {
+export function openListPlaylistDialog(opts) {
   if (_lpAbort || _lpJobActive(_lpJob) || (_lpJob && _lpState.phase !== 'idle')) { _lpSetModal(true); return; }
   const list = getActiveList();
   if (!list || !_buildPool(list).length) { showToast(I18N.t('toast_no_artists'), 'error'); return; }
@@ -179,7 +199,7 @@ function _lpRenderTarget() {
   if (_lpMode !== 'connect') _lpEl('lp-start').textContent = _lpStartLabel();
 }
 // Größe / Neuerscheinungen (v2.0.0)
-function setListPlaylistOptions({ size, recent, roll } = {}) {
+export function setListPlaylistOptions({ size, recent, roll } = {}) {
   if (_lpState.phase !== 'intro') return;
   if (PLAYLIST_SIZES.includes(+size)) _lpSize = +size;
   if ([25, 50, 100].includes(+roll)) _lpRollSize = +roll;
@@ -203,14 +223,14 @@ function _lpRenderRemaining(show) {
   el.classList.remove('hidden');
 }
 
-function setListPlaylistTarget(target) {
+export function setListPlaylistTarget(target) {
   if (_lpState.phase !== 'intro' || !LP_TARGETS.includes(target)) return;
   _lpTarget = target;
   _lpRenderTarget();
 }
 // „Gedächtnis zurücksetzen": erst nachfragen (zweiter Klick), dann auf dem Server leeren
 let _lpResetArmed = null;
-async function resetListPlaylistMemory() {
+export async function resetListPlaylistMemory() {
   const btn = _lpEl('lp-memory-reset');
   if (!_lpResetArmed) {
     btn.textContent = I18N.t('lp_memory_reset_confirm');
@@ -244,7 +264,7 @@ function _lpIntroMode(grant) {
 }
 
 // „Erstellen" / „Aktualisieren" / „Server verbinden" / „Nochmal versuchen"
-function startListPlaylist() {
+export function startListPlaylist() {
   if (_lpMode === 'connect') {
     sessionStorage.setItem('lp_reopen', JSON.stringify({ target: _lpLinked() ? _lpTarget : 'update', size: _lpSize, recent: _lpRecent })); // nach der Spotify-Freigabe Dialog wieder öffnen (mit derselben Wahl)
     SpotifyAPI.startServerGrant().catch(err => showToast(I18N.t('msg_srv_connect_failed', { error: err.message }), 'error'));
@@ -255,7 +275,7 @@ function startListPlaylist() {
 }
 
 // „Im Browser erstellen" (Server da, aber nicht verbunden)
-function startListPlaylistLocal() { _lpMode = 'local'; runListPlaylist(); }
+export function startListPlaylistLocal() { _lpMode = 'local'; runListPlaylist(); }
 
 // ── Server-Job ────────────────────────────────────────────────────────────────
 async function _lpStartServerJob() {
@@ -298,7 +318,7 @@ async function _lpPollOnce() {
 }
 
 // Stand des Server-Jobs in Dialog + Chip übernehmen. live: gerade beobachteter Wechsel → Toast
-function _lpApplyJob(job, { live = false } = {}) {
+export function _lpApplyJob(job, { live = false } = {}) {
   _lpJob = job;
   if (!job || job.status === 'cancelled') {
     if (_lpMode === 'server' && _lpState.phase !== 'intro') { _lpState = { phase: 'idle' }; _lpSetModal(false); }
@@ -343,7 +363,7 @@ function _lpApplyJob(job, { live = false } = {}) {
 }
 
 // Beim Start der App: läuft auf dem Server noch eine Playlist (oder ist eine fertig)?
-async function initListPlaylist() {
+export async function initListPlaylist() {
   if (!Sync.url) return;
   const r = await _lpApi('GET', '/api/playlist-job');
   const job = r.status === 200 ? r.data?.job : null;
@@ -373,7 +393,7 @@ function _lpRenderSchedule() {
   if (s) { _lpEl('lp-sched-day').value = String(s.weekday); _lpEl('lp-sched-hour').value = String(s.hour); }
   _lpEl('lp-sched-info').textContent = s ? I18N.t('lp_sched_next', { when: _lpWhen(s.nextRun), mode: I18N.t({ roll: 'lp_sched_mode_roll', extend: 'lp_sched_mode_extend', update: 'lp_sched_mode_update' }[s.mode] || 'lp_sched_mode_roll') }) : '';
 }
-async function saveListPlaylistSchedule() {
+export async function saveListPlaylistSchedule() {
   const listId = _lpListId;
   if (!_lpEl('lp-sched-on').checked) {
     if (!_lpSchedule) return; // nur Tag/Uhrzeit geändert, kein Wochenmix aktiv
@@ -395,7 +415,7 @@ async function saveListPlaylistSchedule() {
 }
 
 // Server-Zugang ohne die neuen Rechte (Cover, „Unterwegs gehört") → neu verbinden
-function reconnectServerGrant() {
+export function reconnectServerGrant() {
   sessionStorage.setItem('lp_reopen', JSON.stringify({ target: _lpTarget, size: _lpSize, recent: _lpRecent }));
   SpotifyAPI.startServerGrant().catch(err => showToast(I18N.t('msg_srv_connect_failed', { error: err.message }), 'error'));
 }
@@ -430,7 +450,7 @@ function makePlaylistCover(list) {
 // ── UNTERWEGS GEHÖRT (v2.0.0) ─────────────────────────────────────────────────
 // Der Server merkt sich, was in den Playlists für unterwegs lief. Hier übernehmen: Statistik und
 // Song-Sperre (der Song kommt beim Shuffle erst wieder, wenn der Künstler durch ist). Dann abhaken.
-async function importRemotePlays() {
+export async function importRemotePlays() {
   if (!Sync.url) return 0;
   const r = await _lpApi('GET', '/api/remote-plays', undefined, 8000);
   const plays = r.status === 200 && Array.isArray(r.data?.plays) ? r.data.plays : [];
@@ -457,7 +477,7 @@ async function importRemotePlays() {
 }
 
 // Rückkehr von „Server verbinden": Code an den Server, der tauscht ihn selbst ein
-async function finishServerGrant(g) {
+export async function finishServerGrant(g) {
   const reopen = sessionStorage.getItem('lp_reopen');
   sessionStorage.removeItem('lp_reopen');
   if (g.error) { showToast(I18N.t('msg_srv_connect_failed', { error: g.error }), 'error'); return; }
@@ -471,14 +491,14 @@ async function finishServerGrant(g) {
 }
 
 // Chip: Dialog mit dem aktuellen Stand wieder öffnen
-function restoreListPlaylistDialog() { _lpSetModal(true); }
+export function restoreListPlaylistDialog() { _lpSetModal(true); }
 
-function minimizeListPlaylistDialog() { _lpSetModal(false); }
+export function minimizeListPlaylistDialog() { _lpSetModal(false); }
 
 // Abbrechen wirkt sofort — auch wenn gerade eine Anfrage auf das Ende einer
 // Spotify-Pause wartet; der Durchlauf beendet sich danach still.
 // Server: läuft → abbrechen, fertig → abhaken (Ergebnis bleibt sonst bis zum Abhaken stehen).
-function closeListPlaylistDialog() {
+export function closeListPlaylistDialog() {
   if (_lpAbort) { _lpAbort.abort(); _lpAbort = null; showToast(I18N.t('toast_lp_aborted'), 'info'); }
   if (_lpMode === 'server' && _lpJob) {
     const wasActive = _lpJobActive(_lpJob);

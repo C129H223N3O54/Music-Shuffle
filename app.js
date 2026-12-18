@@ -3,21 +3,119 @@
    Einstieg: Start, Login und Verdrahtung aller Buttons.
    Version: APP_VERSION in js/core.js
 
-   Aufbau (seit v1.6.1, Ladereihenfolge siehe index.html):
-     i18n.js          Übersetzungen DE/EN
-     spotify-api.js   Spotify Web API, OAuth, Cache, Track-Auswahl
-     js/core.js       Zustand, Speicher, Validierung, Hilfsfunktionen
-     js/sync.js       Sync-Server
-     js/player.js     Web Playback SDK, Geräte, Reconnect, Medientasten
-     js/shuffle.js    Shuffle, Queue, Verlauf, Blacklist
-     js/lists.js      Listen, Künstler, Alben, Genres, Suche, Filter
-     js/ui.js         Statistiken, Theme, Tastatur, PWA, Changelog-Dialog
-     js/changelog.js  Changelog-Daten
-     app.js           dieser Einstieg
-   Alles sind klassische Skripte ohne Build-Schritt; Funktionen und
-   Top-Level-Konstanten sind dateiübergreifend sichtbar.
+   Aufbau (ES-Module seit v2.2.0, kein Build-Schritt — index.html lädt nur
+   diese Datei als <script type="module">, alles andere kommt über import):
+     i18n.js            Übersetzungen DE/EN
+     spotify-api.js     Spotify Web API, OAuth, Cache, Track-Auswahl
+     js/core.js         Zustand, Speicher, Validierung, Hilfsfunktionen
+     js/sync.js         Sync-Server
+     js/player.js       Web Playback SDK, Geräte, Reconnect, Medientasten
+     js/shuffle.js      Auswahl-Logik (läuft auch auf dem Server)
+     js/queue.js        Abspielen, Queue, Verlauf, Blacklist
+     js/lists.js        Listen, Künstler, Alben, Genres, Suche, Filter
+     js/playlist.js     Playlist für unterwegs: bauen + speichern (auch Server)
+     js/playlist-ui.js  Playlist für unterwegs: Dialog, Wochenmix, Cover
+     js/ui.js           Statistiken, Theme, Tastatur, PWA, Changelog-Dialog
+     js/changelog.js    Changelog-Daten
+     js/test-hooks.js   nur für die Tests (window.__MS_TEST__)
+     app.js             dieser Einstieg
+   Nur Exportiertes ist für andere Dateien sichtbar.
    ═══════════════════════════════════════════════════════ */
 'use strict';
+
+import { I18N } from './i18n.js';
+import { SpotifyAPI } from './spotify-api.js';
+import { APP_VERSION, LS, State, escHtml } from './js/core.js';
+import { Sync } from './js/sync.js';
+import {
+  initSDK,
+  loadDevices,
+  requestNotificationPermission,
+  setVolume,
+  setupMediaSession,
+  startProgressTimer,
+  syncSilentAudio,
+  toggleFullscreen,
+  toggleMute,
+  updateNotificationBtn,
+  updateProgressUI,
+} from './js/player.js';
+import {
+  addAlbumToBlacklist,
+  addToBlacklist,
+  createPlaylistFromHistory,
+  doShuffle,
+  fillQueue,
+  playNextFromQueue,
+  playPrevFromHistory,
+  playTrack,
+  renderBlacklist,
+  renderHistory,
+  renderQueue,
+} from './js/queue.js';
+import {
+  _switchAlbumBrowserTab,
+  addSelectedAlbumsToList,
+  createList,
+  deleteActiveList,
+  duplicateActiveList,
+  exportLists,
+  getActiveList,
+  importLists,
+  mergeListIntoActive,
+  removeArtistFromList,
+  renameActiveList,
+  renderAlbumGrid,
+  renderArtistGrid,
+  renderGenreTags,
+  renderLists,
+  saveFilters,
+  setupAlbumArtistSearch,
+  setupGenreSearch,
+  setupSearch,
+  showAlbumBrowser,
+  showMergeModal,
+  switchActiveList,
+  toggleArtistFavorite,
+  updateFiltersUI,
+} from './js/lists.js';
+import {
+  closeListPlaylistDialog,
+  finishServerGrant,
+  importRemotePlays,
+  initListPlaylist,
+  minimizeListPlaylistDialog,
+  openListPlaylistDialog,
+  reconnectServerGrant,
+  resetListPlaylistMemory,
+  restoreListPlaylistDialog,
+  saveListPlaylistSchedule,
+  setListPlaylistOptions,
+  setListPlaylistTarget,
+  startListPlaylist,
+  startListPlaylistLocal,
+} from './js/playlist-ui.js';
+import {
+  _deferredPrompt,
+  applyUpdate,
+  checkForUpdate,
+  closeModal,
+  initA11y,
+  initTheme,
+  openModal,
+  renderShuffleLog,
+  renderStats,
+  showChangelog,
+  showInstallBanner,
+  showToast,
+  toggleTheme,
+  updateLangBtn,
+  updateSyncStatus,
+} from './js/ui.js';
+import { exposeForTests } from './js/test-hooks.js';
+
+exposeForTests({ showLoginScreen, bootApp });
+
 
 // ── BOOT ──────────────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', async () => {
@@ -117,7 +215,7 @@ async function bootApp() {
 }
 
 // ── LOGIN ──────────────────────────────────────────────────────────────────────
-function showLoginScreen() {
+export function showLoginScreen() {
   document.getElementById('login-screen').classList.remove('hidden');
   document.getElementById('app').classList.add('hidden');
 }

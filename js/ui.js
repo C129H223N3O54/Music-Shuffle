@@ -4,8 +4,17 @@
    ═══════════════════════════════════════════════════════ */
 'use strict';
 
+import { I18N } from '../i18n.js';
+import { APP_VERSION, ARTIST_FALLBACK_IMG, LS, State, escHtml } from './core.js';
+import { Sync } from './sync.js';
+import { setVolume, toggleFullscreen, toggleMute } from './player.js';
+import { addToBlacklist, playNextFromQueue, playPrevFromHistory } from './queue.js';
+import { switchActiveList } from './lists.js';
+import { CHANGELOG } from './changelog.js';
+
+
 // ── PWA ───────────────────────────────────────────────────────────────────────
-let _deferredPrompt = null;
+export let _deferredPrompt = null;
 
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
@@ -13,7 +22,7 @@ window.addEventListener('beforeinstallprompt', e => {
   if (!document.getElementById('app')?.classList.contains('hidden')) showInstallBanner();
 });
 
-function showInstallBanner() {
+export function showInstallBanner() {
   if (document.getElementById('pwa-install-banner')) return;
   const banner = document.createElement('div');
   banner.id = 'pwa-install-banner';
@@ -48,14 +57,14 @@ const SPOTIFY_LINK_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" fill=
 function spotifyUrl(type, id) {
   return typeof id === 'string' && /^[A-Za-z0-9]{1,64}$/.test(id) ? `https://open.spotify.com/${type}/${id}` : '';
 }
-function spotifyLink(type, id, cls = '') {
+export function spotifyLink(type, id, cls = '') {
   const url = spotifyUrl(type, id);
   if (!url) return '';
   const t = escHtml(I18N.t('msg_open_spotify'));
   return `<a class="sp-link ${cls}" href="${url}" target="_blank" rel="noopener noreferrer" title="${t}" aria-label="${t}">${SPOTIFY_LINK_ICON}</a>`;
 }
 // Bestehendes <a> (Now Playing) auf Spotify zeigen lassen — ohne ID kein Link
-function setSpotifyHref(el, type, id) {
+export function setSpotifyHref(el, type, id) {
   if (typeof el === 'string') el = document.getElementById(el);
   if (!el) return;
   const url = spotifyUrl(type, id);
@@ -70,7 +79,7 @@ function explicitBadge() {
 }
 
 // ── TRACK ITEM ────────────────────────────────────────────────────────────────
-function createTrackItem(track, num, actions = []) {
+export function createTrackItem(track, num, actions = []) {
   const item = document.createElement('div');
   item.className = 'track-item';
   const artist = track.artist || track.artists?.[0]?.name || '';
@@ -88,7 +97,7 @@ function createTrackItem(track, num, actions = []) {
 }
 
 // ── SHUFFLE LOG ───────────────────────────────────────────────────────────────
-function renderShuffleLog() {
+export function renderShuffleLog() {
   const list  = document.getElementById('shufflelog-list');
   const empty = document.getElementById('shufflelog-empty');
   if (!list) return;
@@ -111,13 +120,13 @@ function renderShuffleLog() {
 }
 
 // ── STATS ──────────────────────────────────────────────────────────────────────
-function trackPlay(track) {
+export function trackPlay(track) {
   State.stats.plays.push({ trackId: track.id, trackName: track.name, artistId: track.artistId, artistName: track.artist, ts: Date.now(), duration: track.duration || 0 });
   LS.saveStatsDebounced();
   renderStats();
 }
 
-function renderStats() {
+export function renderStats() {
   const rangeEl = document.getElementById('stats-range');
   const range   = parseInt(rangeEl?.value || '30', 10);
   const since   = isNaN(range) ? 0 : Date.now() - range * 86400000;
@@ -142,7 +151,7 @@ function renderStats() {
   renderSessionsChart(plays);
 }
 
-function renderStatsBarsWithArtist(id, counts, artists, limit, ids = {}) {
+export function renderStatsBarsWithArtist(id, counts, artists, limit, ids = {}) {
   const el = document.getElementById(id);
   if (!el) return;
   const sorted = Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0, limit);
@@ -164,7 +173,7 @@ function _applyBarSizes(el) {
   el.querySelectorAll('[data-hpct]').forEach(b => { b.style.height = `${Number(b.dataset.hpct) || 0}%`; });
 }
 
-function renderStatsBars(id, counts, limit, ids = {}) {
+export function renderStatsBars(id, counts, limit, ids = {}) {
   const el = document.getElementById(id);
   if (!el) return;
   const sorted = Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0, limit);
@@ -177,7 +186,7 @@ function renderStatsBars(id, counts, limit, ids = {}) {
   _applyBarSizes(el);
 }
 
-function renderSessionsChart(plays) {
+export function renderSessionsChart(plays) {
   const el = document.getElementById('stats-sessions');
   if (!el) return;
   const weeks = Array(8).fill(0);
@@ -213,7 +222,7 @@ document.addEventListener('keydown', e => {
 
 
 // ── SYNC STATUS ───────────────────────────────────────────────────────────────
-function updateSyncStatus() {
+export function updateSyncStatus() {
   const indicator = document.getElementById('sync-indicator');
   if (!indicator) return;
   if (!Sync.url) { indicator.style.display = 'none'; return; }
@@ -223,7 +232,7 @@ function updateSyncStatus() {
   });
 }
 
-function updateLangBtn() {
+export function updateLangBtn() {
   const label = document.getElementById('lang-label');
   if (label) label.textContent = I18N.getLang().toUpperCase();
 }
@@ -246,8 +255,8 @@ function applyTheme(theme) {
 const _FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea, [tabindex]:not([tabindex="-1"])';
 const _visibleFocusables = el => [...el.querySelectorAll(_FOCUSABLE)].filter(x => x.offsetParent !== null);
 const _modalReturn = new WeakMap();
-function openModal(el)  { el.classList.remove('hidden'); }
-function closeModal(el) { el.classList.add('hidden'); }
+export function openModal(el)  { el.classList.remove('hidden'); }
+export function closeModal(el) { el.classList.add('hidden'); }
 function _labelIconButtons(root = document) {
   root.querySelectorAll('button[title], a.btn-icon[title]').forEach(b => {
     if (b.dataset.autoLabel === undefined && b.hasAttribute('aria-label')) return; // eigenes Label
@@ -255,7 +264,7 @@ function _labelIconButtons(root = document) {
     b.setAttribute('aria-label', b.title); b.dataset.autoLabel = '1';
   });
 }
-function initA11y() {
+export function initA11y() {
   document.querySelectorAll('.modal-overlay').forEach(m => {
     if (!m.hasAttribute('role')) m.setAttribute('role', 'dialog');
     m.setAttribute('aria-modal', 'true');
@@ -287,7 +296,7 @@ function initA11y() {
     .observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['title'] });
 }
 
-function initTheme() {
+export function initTheme() {
   const saved = localStorage.getItem('as_theme');
   State.theme = saved || null;
   applyTheme(getEffectiveTheme());
@@ -297,7 +306,7 @@ function initTheme() {
   });
 }
 
-function toggleTheme() {
+export function toggleTheme() {
   const current = getEffectiveTheme();
   State.theme = current === 'dark' ? 'light' : 'dark';
   localStorage.setItem('as_theme', State.theme);
@@ -316,7 +325,7 @@ function compareVersions(a, b) {
   return 0;
 }
 
-async function checkForUpdate() {
+export async function checkForUpdate() {
   const btn = document.getElementById('update-btn');
   if (!btn) return;
   const base = (Sync.url || location.origin).replace(/\/+$/, '');
@@ -329,7 +338,7 @@ async function checkForUpdate() {
   } catch { /* Server nicht erreichbar — kein Hinweis */ }
 }
 
-async function applyUpdate() {
+export async function applyUpdate() {
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     await reg?.update();
@@ -339,7 +348,7 @@ async function applyUpdate() {
 }
 
 // ── CHANGELOG-DIALOG ──────────────────────────────────────────────────────────
-function showChangelog() {
+export function showChangelog() {
   const modal   = document.getElementById('modal-changelog');
   const content = document.getElementById('changelog-content');
   if (!modal || !content) return;
@@ -378,7 +387,7 @@ function showChangelog() {
 
 
 // ── TOAST ──────────────────────────────────────────────────────────────────────
-function showToast(msg, type = 'info') {
+export function showToast(msg, type = 'info') {
   const container = document.getElementById('toast-container');
   const toast     = document.createElement('div');
   toast.className = `toast toast-${type}`;
@@ -398,11 +407,7 @@ function _validImageUrl(url) {
     return (u.protocol === 'https:' || u.origin === location.origin) ? u.href : '';
   } catch { return ''; }
 }
-function safeUrl(url) { return escHtml(_validImageUrl(url)); }        // für HTML-Attribute
-function cssUrl(url) {                                                  // für style.backgroundImage
-  const u = _validImageUrl(url);
-  return u ? `url("${u.replace(/["\\\n]/g, encodeURIComponent)}")` : 'none';
-}
+export function safeUrl(url) { return escHtml(_validImageUrl(url)); }        // für HTML-Attribute
 
 // Kaputte Bilder (z.B. abgelaufene Cover-URLs): Platzhalter statt Broken-Icon.
 // Ein globaler Listener ersetzt die früheren inline onerror-Attribute (CSP-tauglich).

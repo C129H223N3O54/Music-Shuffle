@@ -6,7 +6,8 @@
  * Auswahl (Smart Shuffle/Round Robin, Song-Sperre, Artist-Abstand, Filter, Blacklist)
  * wie im Browser, kein doppelter Code. Seit v2.1.5 enthalten core/shuffle/playlist nur Logik
  * (Oberfläche in js/queue.js, js/playlist-ui.js, js/ui.js) — die Sandbox braucht kein document mehr;
- * tests/lint.test.js (LINT-SERVER) hält das so. Unterschiede zum Browser:
+ * tests/lint.test.js (LINT-SERVER) hält das so. Seit v2.2.0 sind es ES-Module; lib/esm-script.js macht
+ * daraus vor dem Laden gemeinsame Skripte (import-Zeilen raus, „export" weg). Unterschiede zum Browser:
  *
  *  - fetch ist ersetzt: Spotify-Anfragen gehen echt raus, Node kann dabei Retry-After
  *    lesen (der Browser nicht, Spotify gibt den Header per CORS nicht frei). Sperren
@@ -32,6 +33,7 @@ const SCRIPTS   = ['i18n.js', 'spotify-api.js', 'js/core.js', 'js/shuffle.js', '
 const MAX_SIZE  = 500;
 const { isPlainObject, isSpotifyId: isId, isListId, inputError: jobError } = require('./lib/validate');
 const { writeAtomic } = require('./lib/json-file');
+const { esmToScript } = require('./lib/esm-script');
 
 // Eingaben der App prüfen — die Liste selbst prüft später normalizeList() in der Sandbox
 const posInt = n => (Number.isInteger(n) && n > 1 && n <= 9999 ? n : null);
@@ -77,7 +79,8 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
   function loadScripts() {
     if (scripts) return scripts;
     scripts = SCRIPTS.map(f => {
-      let src = fs.readFileSync(path.join(webDir, f), 'utf8');
+      // ES-Module (v2.2.0) → gemeinsame Skripte im Sandbox-Kontext
+      let src = esmToScript(fs.readFileSync(path.join(webDir, f), 'utf8'), f);
       if (f === 'spotify-api.js') {
         for (const [a, b] of patches) {
           if (!src.includes(a)) throw new Error(`spotify-api.js: „${a}" nicht gefunden — Server-Tempo nicht gesetzt`);

@@ -94,8 +94,10 @@ window.Spotify = { Player: class {
 }};
 if (window.onSpotifyWebPlaybackSDKReady) window.onSpotifyWebPlaybackSDKReady();`;
 
-async function setupPage(context, { preloadAuth = true } = {}) {
+async function setupPage(context, { preloadAuth = true, testMode = true } = {}) {
   const page = await context.newPage();
+  // ES-Module (v2.2.0): Testmodus → die App stellt ihre Exporte global bereit (js/test-hooks.js)
+  if (testMode) await page.addInitScript(() => { window.__MS_TEST__ = true; });
   const errors = [], requests = [];
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push('console: ' + m.text()); });
@@ -292,8 +294,9 @@ async function setupPage(context, { preloadAuth = true } = {}) {
 
   // Playlist für unterwegs (v1.8.0): über das Listen-Menü, eine Playlist pro Liste
   {
-    // Hintergrund-Nachladen der Live-App (fillQueue-Timer) anhalten — gemessen wird nur die Playlist
-    await page.evaluate(() => { window.__lpFill = fillQueue; window.fillQueue = async () => {}; });
+    // Hintergrund-Nachladen der Live-App (fillQueue-Timer) ruhigstellen — gemessen wird nur die Playlist.
+    // fillQueue füllt nur bis 2 auf: zwei Platzhalter → keine Anfragen (ES-Module: Funktionen lassen sich nicht austauschen)
+    await page.evaluate(() => { window.__lpQueue = State.queue.slice(); State.queue.splice(0, Infinity, { id: '__hold1' }, { id: '__hold2' }); });
     await page.waitForTimeout(2500);
     const prep = await page.evaluate(() => {
       window.__lpPrev = { active: State.activeListId, bl: State.blacklistEnabled };
@@ -449,7 +452,7 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     await page.evaluate(() => {
       State.lists = State.lists.filter(l => l.id !== 'lp1');
       State.blacklistEnabled = window.__lpPrev.bl;
-      window.fillQueue = window.__lpFill;
+      State.queue.splice(0, Infinity, ...window.__lpQueue);
       switchActiveList(window.__lpPrev.active);
       LS.save();
     });
@@ -512,9 +515,10 @@ async function setupPage(context, { preloadAuth = true } = {}) {
   // Englisch: keine deutschen Reste, keine rohen Schlüssel
   const en = await page.evaluate(async () => {
     I18N.setLang('en'); renderArtistGrid(); renderAlbumGrid(); renderQueue();
-    const toasts = []; const orig = window.showToast; window.showToast = (m) => toasts.push(m);
+    // Toast-Texte aus der Seite lesen (ES-Module: showToast lässt sich nicht austauschen)
+    document.querySelectorAll('#toast-container .toast').forEach(t => t.remove());
     createList(''); toggleArtistFavorite(getActiveList().artists[0]?.id);
-    window.showToast = orig;
+    const toasts = [...document.querySelectorAll('#toast-container .toast')].map(t => t.textContent);
     const text = document.getElementById('app').innerText;
     const titles = [...document.querySelectorAll('[title]')].map(e => e.title).join(' ');
     const res = { toasts, rawKeys: /\b(msg|toast|tab)_[a-z_]+\b/.test(text + titles), german: (text + ' ' + titles + ' ' + toasts.join(' ')).match(/.{0,40}(Entfernen|hinzugefügt|Künstler).{0,20}/)?.[0] || false };
@@ -819,7 +823,7 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     await page.waitForTimeout(800);
     const quotaToast = await page.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '));
     const q1 = requests.length;
-    await page.evaluate(() => { _rateLimitRetryTimer && clearTimeout(_rateLimitRetryTimer); _rateLimitRetryTimer = null; return SpotifyAPI.getArtistAlbumsFull('Q2'); });
+    await page.evaluate(() => { cancelRateLimitRetry(); return SpotifyAPI.getArtistAlbumsFull('Q2'); });
     const devices = await page.evaluate(() => SpotifyAPI.getDevices().then(d => d.length, e => e.message));
     const qReq = requests.slice(q0).filter(r => r.url.startsWith('https://api.spotify.com'));
     const artistReq = qReq.filter(r => /\/artists\//.test(r.url));
@@ -833,7 +837,7 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     // U36 Kontingent aufgebraucht, Liste mit gecachtem (A1) und nicht gecachtem Künstler (Q1): Shuffle nimmt nur
     //     A1 (aus dem Cache), spielt und füllt die Queue — sie läuft nicht leer (v1.11.0)
     await page.evaluate(() => {
-      if (_rateLimitRetryTimer) { clearTimeout(_rateLimitRetryTimer); _rateLimitRetryTimer = null; }
+      cancelRateLimitRetry();
       document.querySelectorAll('.toast').forEach(t => t.remove());
       State.queue = [];
       State.lists.find(x => x.id === 'q1').artists.push({ id: 'A1', name: 'ROBSE', images: [], genres: [] });
@@ -906,6 +910,23 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     await context.close();
   }
 
+  // U46 ES-Module (v2.2.0): Ohne Testmodus legt die App nichts global ab — Zustand und Funktionen sind
+  //     nur über import erreichbar; die App startet und meldet sich trotzdem normal an
+  {
+    const ctx3 = await browser.newContext({ serviceWorkers: 'block' });
+    const { page: p3, errors: e3 } = await setupPage(ctx3, { testMode: false });
+    await p3.goto(`${ORIGIN}/music-shuffle/`);
+    await p3.waitForSelector('#app:not(.hidden) .artist-card', { timeout: 15000 }).catch(() => {});
+    const leaks = await p3.evaluate(() => ['State', 'SpotifyAPI', 'I18N', 'showToast', 'doShuffle', 'getActiveList', 'buildListPlaylistTracks', 'LS', 'Sync', 'CHANGELOG']
+      .filter(n => n in window));
+    const started = await p3.evaluate(() => !document.getElementById('app').classList.contains('hidden') && document.querySelectorAll('.artist-card').length);
+    const modules = await p3.evaluate(() => [...document.scripts].filter(s => s.type === 'module').map(s => s.getAttribute('src')));
+    await ctx3.close();
+    check('U46 ES-Module: ohne Testmodus keine globalen App-Namen, App startet trotzdem fehlerfrei',
+      leaks.length === 0 && started > 0 && modules.join() === 'app.js' && e3.length === 0,
+      `global sichtbar: ${leaks.join(', ') || '—'}; gestartet ${started} Karten; Module ${modules.join(', ')}; Fehler ${e3.join(' | ') || '—'}`);
+  }
+
   // U45 Strenge CSP (v2.1.3 durchgesetzt vom Server): App + gerenderte Vorlagen ohne einen einzigen Verstoß
   //     (keine Inline-Styles, nur erlaubte Verbindungen); eingeschleustes Inline-Style wird blockiert
   {
@@ -920,19 +941,19 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     await new Promise((res, rej) => { s2.stdout.on('data', d => { if (String(d).includes('läuft auf Port')) res(); }); setTimeout(() => rej(new Error('CSP-Server Timeout')), 5000); });
     const ctx2 = await browser.newContext({ serviceWorkers: 'block' });
     const pg = await ctx2.newPage();
-    await pg.addInitScript(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(`${e.disposition} ${e.effectiveDirective} ${e.blockedURI} ${e.sample || ''}`.trim())); });
+    await pg.addInitScript(() => { window.__MS_TEST__ = true; window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(`${e.disposition} ${e.effectiveDirective} ${e.blockedURI} ${e.sample || ''}`.trim())); });
     await pg.route('https://**', r => r.abort());
     const resp = await pg.goto(`http://127.0.0.1:${P2}/music-shuffle/`);
     const header = resp.headers()['content-security-policy'] || '';
     const reportOnly = resp.headers()['content-security-policy-report-only'] || '';
     await pg.waitForTimeout(800);
     await pg.evaluate(async () => {
-      const tryIt = f => { try { f(); } catch (e) { window.__csp.push('Testfehler ' + e.message); } };
-      tryIt(() => showChangelog());
-      tryIt(() => { State.shuffleLog = [{ ts: Date.now(), trackName: 'T', artistName: 'A', reason: 'R', trackId: 'x1' }]; renderShuffleLog(); });
-      tryIt(() => { renderStatsBarsWithArtist('stats-top-songs', { S1: 4, S2: 2 }, { S1: 'Band' }, 5, { S1: 'x1' }); renderStatsBars('artist-stats-songs', { S1: 3 }, 5); renderSessionsChart([{ ts: Date.now() }]); });
-      tryIt(() => { const r = document.createElement('div'); document.body.appendChild(r); _allGenres = ['metal']; State.lists = [{ id: 'l', name: 'L', artists: [], albums: [], genres: ['metal'], filters: defaultFilters() }]; State.activeListId = 'l'; showGenreResults('', r); });
-      tryIt(() => document.body.appendChild(createTrackItem({ id: 'x1', name: 'Song', artist: 'Band', explicit: true }, 1, [{ icon: '✕', title: 'x', action() {} }])));
+      const tryIt = async f => { try { await f(); } catch (e) { window.__csp.push('Testfehler ' + e.message); } };
+      await tryIt(() => showChangelog());
+      await tryIt(() => { State.shuffleLog = [{ ts: Date.now(), trackName: 'T', artistName: 'A', reason: 'R', trackId: 'x1' }]; renderShuffleLog(); });
+      await tryIt(() => { renderStatsBarsWithArtist('stats-top-songs', { S1: 4, S2: 2 }, { S1: 'Band' }, 5, { S1: 'x1' }); renderStatsBars('artist-stats-songs', { S1: 3 }, 5); renderSessionsChart([{ ts: Date.now() }]); });
+      await tryIt(async () => { const r = document.createElement('div'); document.body.appendChild(r); await loadGenres(); State.lists = [{ id: 'l', name: 'L', artists: [], albums: [], genres: ['metal'], filters: defaultFilters() }]; State.activeListId = 'l'; showGenreResults('', r); });
+      await tryIt(() => document.body.appendChild(createTrackItem({ id: 'x1', name: 'Song', artist: 'Band', explicit: true }, 1, [{ icon: '✕', title: 'x', action() {} }])));
       await fetch(`${Sync.url}/api/health`); // Sync-Server aus config.js ist erlaubt
     });
     await pg.waitForTimeout(300);

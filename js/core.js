@@ -4,11 +4,14 @@
    ═══════════════════════════════════════════════════════ */
 'use strict';
 
+import { Sync } from './sync.js';
+
+
 // ── VERSION ───────────────────────────────────────────────────────────────────
-const APP_VERSION = '2.1.6';
+export const APP_VERSION = '2.2.0';
 
 // ── STATE ─────────────────────────────────────────────────────────────────────
-const State = {
+export const State = {
   user: null,
   lists: [],
   activeListId: null,
@@ -48,7 +51,7 @@ const State = {
 };
 
 // ── LOCAL STORAGE ─────────────────────────────────────────────────────────────
-const LS = {
+export const LS = {
   _syncTimer: null,
   _statsSyncTimer: null,
   _blacklistSyncTimer: null,
@@ -99,13 +102,13 @@ const LS = {
 // Listen kommen aus localStorage, vom Sync-Server und aus importierten Dateien.
 // Alles wird auf die bekannte Struktur gebracht — kaputte oder manipulierte
 // Einträge können so weder die Oberfläche crashen noch Code einschleusen.
-const isSpotifyId = id => typeof id === 'string' && /^[A-Za-z0-9]{1,64}$/.test(id);
+export const isSpotifyId = id => typeof id === 'string' && /^[A-Za-z0-9]{1,64}$/.test(id);
 const _str = (v, max = 200) => (typeof v === 'string' ? v : v == null ? '' : String(v)).slice(0, max);
 const _images = imgs => (Array.isArray(imgs) ? imgs : [])
   .filter(i => i && typeof i.url === 'string').slice(0, 4)
   .map(i => ({ url: _str(i.url, 500), width: Number(i.width) || undefined, height: Number(i.height) || undefined }));
 
-function normalizeList(l) {
+export function normalizeList(l) {
   if (!l || typeof l !== 'object') return null;
   const year = v => { const n = parseInt(v, 10); return n >= 1900 && n <= 2100 ? n : null; };
   const f = { ...defaultFilters(), ...(l.filters && typeof l.filters === 'object' ? l.filters : {}) };
@@ -142,19 +145,19 @@ function normalizeList(l) {
 
 function _playlistNo(n) { return Number.isInteger(n) && n >= 1 && n <= 9999 ? n : 0; }
 
-function defaultFilters() { return { noLive: false, noInstrumental: false, noAcoustic: false, noOrchestral: false, noCommentary: false, noIntro: false, artistRepeatLimit: 3, noRepeat: true, yearFrom: null, yearTo: null }; }
+export function defaultFilters() { return { noLive: false, noInstrumental: false, noAcoustic: false, noOrchestral: false, noCommentary: false, noIntro: false, artistRepeatLimit: 3, noRepeat: true, yearFrom: null, yearTo: null }; }
 
 // Platzhalterbild für Künstler ohne (funktionierendes) Bild
-const ARTIST_FALLBACK_IMG = "data:image/svg+xml,%3Csvg viewBox='0 0 60 60' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle cx='30' cy='30' r='30' fill='%23282828'/%3E%3Ccircle cx='30' cy='24' r='10' fill='%23444'/%3E%3Cellipse cx='30' cy='50' rx='18' ry='12' fill='%23444'/%3E%3C/svg%3E";
+export const ARTIST_FALLBACK_IMG = "data:image/svg+xml,%3Csvg viewBox='0 0 60 60' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle cx='30' cy='30' r='30' fill='%23282828'/%3E%3Ccircle cx='30' cy='24' r='10' fill='%23444'/%3E%3Cellipse cx='30' cy='50' rx='18' ry='12' fill='%23444'/%3E%3C/svg%3E";
 
 // ── UTILS ──────────────────────────────────────────────────────────────────────
-function msToTime(ms) {
+export function msToTime(ms) {
   if (!ms || isNaN(ms)) return '0:00';
   const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
 }
 
-function escHtml(str) {
+export function escHtml(str) {
   if (!str) return '';
   return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
