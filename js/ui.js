@@ -204,9 +204,10 @@ document.addEventListener('keydown', e => {
     case 'KeyM':       toggleMute(); break;
     case 'ArrowUp':    e.preventDefault(); setVolume(State.volume + 5); break;
     case 'ArrowDown':  e.preventDefault(); setVolume(State.volume - 5); break;
-    default:
+    default: {
       const idx = parseInt(e.code.replace('Digit', ''), 10) - 1;
       if (/^Digit[1-9]$/.test(e.code) && State.lists[idx]) switchActiveList(State.lists[idx].id);
+    }
   }
 });
 

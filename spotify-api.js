@@ -50,7 +50,7 @@ const SpotifyAPI = (() => {
   // Drossel: _nextSlot = frühester Zeitpunkt für die nächste Anfrage, _blockedUntil = Sperre nach 429
   let _interval = MIN_INTERVAL, _nextSlot = 0, _blockedUntil = 0, _relaxAt = 0, _failures = 0, _consec429 = 0, _epoch = 0;
   const _quota = new Map(); // Endpunktgruppe → { until, n } (Kontingent aufgebraucht)
-  let _userMarket = localStorage.getItem('as_market') || 'DE'; // Fallback DE
+  const _userMarket = localStorage.getItem('as_market') || 'DE'; // Fallback DE (auf dem Server vor dem Laden gesetzt)
   const _albumCache = new Map();
   const _trackCache = new Map(); // albumId → { tracks: [...], ts }
 
@@ -511,7 +511,7 @@ const SpotifyAPI = (() => {
   // „live", sind aber keine Live-Alben.
   const RE_LIVE_ALBUM  = /\b(live|concert|unplugged)\b/i;
   const RE_LIVE_TRACK  = [
-    /[(\[\-–—]\s*live\b/i,                         // "Song (Live)", "Song - Live at …"
+    /[([\-–—]\s*live\b/i,                         // "Song (Live)", "Song - Live at …"
     /\blive\s+(at|in|from|aus|im|vom|auf|on)\b/i,  // "Live at Wacken", "Live in Berlin"
     /\bunplugged\b/i, /\bin concert\b/i,
   ];
@@ -894,7 +894,7 @@ const SpotifyAPI = (() => {
       try {
         data = await _fetch(`/search?${params}`);
       } catch { return []; }
-      let tracks = (data?.tracks?.items||[]).map(t=>({...t, albumArt: t.album?.images?.[0]?.url||''}));
+      const tracks = (data?.tracks?.items||[]).map(t=>({...t, albumArt: t.album?.images?.[0]?.url||''}));
       return _applyFilters(tracks, filters, blacklist);
     };
     // 1. genre:-Filter, verschiedene Offsets (offset+limit ≤ 1000)

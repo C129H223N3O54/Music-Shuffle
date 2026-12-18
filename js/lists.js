@@ -377,7 +377,7 @@ function removeGenreFromList(genre) {
 
 // ── SEARCH ────────────────────────────────────────────────────────────────────
 let _searchTimer = null;
-let _selectedArtists = new Map();
+const _selectedArtists = new Map();
 
 function setupSearch() {
   const input   = document.getElementById('artist-search');

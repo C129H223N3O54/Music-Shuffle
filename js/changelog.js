@@ -7,6 +7,17 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '2.1.4',
+    date: '2026-12-18',
+    label: { de: 'Wartbarkeit 1/4: Prüfungen', en: 'Maintainability 1/4: Checks' },
+    changed: {
+      de: ['Automatische Code-Prüfung (Linter) findet Tippfehler in Namen, toten Code und typische Fehler, bevor sie in der App auffallen — sieben Kleinigkeiten bereinigt',
+           'Alle Tests laufen jetzt bei jeder Änderung automatisch auf GitHub; übernommen wird nur, was grün ist'],
+      en: ['Automatic code checks (linter) catch misspelled names, dead code and common mistakes before they show up in the app — seven small issues cleaned up',
+           'All tests now run automatically on GitHub for every change; only green changes get merged'],
+    },
+  },
+  {
     version: '2.1.3',
     date: '2026-12-18',
     label: { de: 'Strenge CSP aktiv', en: 'Strict CSP enforced' },

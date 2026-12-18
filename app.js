@@ -243,7 +243,6 @@ function bindAllEvents() {
 
   // List options bottom sheet
   const listOptionsSheet = document.getElementById('list-options-dropdown');
-  const openSheet  = () => listOptionsSheet.classList.remove('hidden');
   const closeSheet = () => listOptionsSheet.classList.add('hidden');
 
   document.getElementById('list-options-btn').addEventListener('click', e => {
