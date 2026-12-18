@@ -6,7 +6,18 @@
    ═══════════════════════════════════════════════════════ */
 'use strict';
 
-async function doShuffle() {
+import { I18N } from '../i18n.js';
+import { SpotifyAPI } from '../spotify-api.js';
+import { LS, State } from './core.js';
+import { isOwnDevice, loadDevices, reconnectPlayer } from './player.js';
+import { _buildPool, chooseSource, fetchTrackFor, lockTrackForArtist } from './shuffle.js';
+import { getActiveList } from './lists.js';
+import { _lpWhen } from './playlist-ui.js';
+import { createTrackItem, showToast, trackPlay } from './ui.js';
+import { showLoginScreen } from '../app.js';
+
+
+export async function doShuffle() {
   const list = getActiveList();
   if (!list || !_buildPool(list).length) { showToast(I18N.t('toast_no_artists'), 'error'); return; }
 
@@ -42,7 +53,7 @@ async function doShuffle() {
   } catch (err) { handlePlaybackError(err); }
 }
 
-async function playTrack(track) {
+export async function playTrack(track) {
   if (!State.activeDeviceId) { showToast(I18N.t('toast_device_none'), 'error'); return; }
   try {
     await SpotifyAPI.playTrack(track.uri, State.activeDeviceId);
@@ -64,7 +75,7 @@ async function playTrack(track) {
   }
 }
 
-async function fillQueue() {
+export async function fillQueue() {
   const list = getActiveList();
   if (!list || !_buildPool(list).some(p => p.type !== 'genre')) return;
 
@@ -87,7 +98,7 @@ async function fillQueue() {
   renderQueue();
 }
 
-async function playNextFromQueue() {
+export async function playNextFromQueue() {
   if (State.queue.length) {
     const track = State.queue.shift();
     renderQueue();
@@ -98,14 +109,14 @@ async function playNextFromQueue() {
   await doShuffle();
 }
 
-async function playPrevFromHistory() {
+export async function playPrevFromHistory() {
   if (State.history.length < 2) return;
   const prev = State.history[1];
   if (prev) await playTrack(prev);
 }
 
 // ── HISTORY ───────────────────────────────────────────────────────────────────
-function checkAndAddToHistory(track) {
+export function checkAndAddToHistory(track) {
   if (State.history[0]?.id === track.id) return;
   State.history.unshift({ ...track });
   if (State.history.length > 20) State.history.pop();
@@ -122,7 +133,7 @@ function checkAndAddToHistory(track) {
   trackPlay(track);
 }
 
-function renderHistory() {
+export function renderHistory() {
   const list  = document.getElementById('history-list');
   const empty = document.getElementById('history-empty');
   list.innerHTML = '';
@@ -140,7 +151,7 @@ function renderHistory() {
 }
 
 // ── QUEUE ──────────────────────────────────────────────────────────────────────
-function renderQueue() {
+export function renderQueue() {
   const list  = document.getElementById('queue-list');
   const empty = document.getElementById('queue-empty');
   list.innerHTML = '';
@@ -161,7 +172,7 @@ function renderQueue() {
 }
 
 // ── BLACKLIST ──────────────────────────────────────────────────────────────────
-function addToBlacklist(track) {
+export function addToBlacklist(track) {
   if (!track || State.blacklist.find(b => b.id === track.id)) return;
   State.blacklist.push({ id: track.id, name: track.name, artist: track.artist, albumArt: track.albumArt });
   LS.saveBlacklistDebounced(); renderBlacklist();
@@ -169,7 +180,7 @@ function addToBlacklist(track) {
   playNextFromQueue();
 }
 
-async function addAlbumToBlacklist() {
+export async function addAlbumToBlacklist() {
   const track = State.currentTrack;
   if (!track) return;
   // Album-ID aus dem aktuellen Track holen
@@ -202,7 +213,7 @@ function removeFromBlacklist(trackId) {
   LS.saveBlacklistDebounced(); renderBlacklist();
 }
 
-function renderBlacklist() {
+export function renderBlacklist() {
   const list  = document.getElementById('blacklist-list');
   const empty = document.getElementById('blacklist-empty');
   list.innerHTML = '';
@@ -219,7 +230,7 @@ function renderBlacklist() {
 }
 
 // ── PLAYLIST FROM HISTORY ─────────────────────────────────────────────────────
-async function createPlaylistFromHistory() {
+export async function createPlaylistFromHistory() {
   if (!State.history.length) { showToast(I18N.t('msg_history_empty'), 'info'); return; }
   const name = `Music Shuffle — ${new Date().toLocaleDateString('de-DE')}`;
   const uris = [...new Set(State.history.map(t => t.uri).filter(Boolean))];
@@ -237,6 +248,12 @@ async function createPlaylistFromHistory() {
 
 // ── ERROR ──────────────────────────────────────────────────────────────────────
 let _rateLimitRetryTimer = null;
+
+// Geplanten Neuversuch nach einer Spotify-Pause verwerfen (z.B. wenn die Sperre vorbei ist)
+export function cancelRateLimitRetry() {
+  clearTimeout(_rateLimitRetryTimer);
+  _rateLimitRetryTimer = null;
+}
 
 function handlePlaybackError(err) {
   if (err.message === 'PREMIUM_REQUIRED') {

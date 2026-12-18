@@ -56,6 +56,7 @@ async function openApp(browser, albums = [], faults = {}) {
   let albumReqs = 0;
   const ctx = await browser.newContext({ serviceWorkers: 'block' });
   const page = await ctx.newPage();
+  await page.addInitScript(() => { window.__MS_TEST__ = true; }); // ES-Module: Exporte global (js/test-hooks.js)
   await page.route('https://sdk.scdn.co/**', r => r.fulfill({ contentType: 'application/javascript', body: FAKE_SDK }));
   await page.route('https://i.scdn.co/**', r => r.fulfill({ status: 404, body: '' }));
   await page.route('https://api.spotify.com/**', async route => {

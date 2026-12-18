@@ -4,10 +4,18 @@
    ═══════════════════════════════════════════════════════ */
 'use strict';
 
+import { I18N } from '../i18n.js';
+import { SpotifyAPI } from '../spotify-api.js';
+import { State, msToTime } from './core.js';
+import { checkAndAddToHistory, playNextFromQueue, playPrevFromHistory } from './queue.js';
+import { setSpotifyHref, showToast } from './ui.js';
+import { showLoginScreen } from '../app.js';
+
+
 // ── SDK ───────────────────────────────────────────────────────────────────────
 window.onSpotifyWebPlaybackSDKReady = () => {};
 
-function initSDK() {
+export function initSDK() {
   const initFn = () => {
     SpotifyAPI.getToken().then(token => {
       if (!token) return;
@@ -65,9 +73,9 @@ function initSDK() {
 // Player neu, warten auf die neue Geräte-ID und machen dann weiter.
 let _reconnectPromise = null, _resolveReconnect = null, _notReadyTimer = null;
 
-function isOwnDevice(id) { return !!id && State._ownDeviceIds.includes(id); }
+export function isOwnDevice(id) { return !!id && State._ownDeviceIds.includes(id); }
 
-function reconnectPlayer(reason) {
+export function reconnectPlayer(reason) {
   if (_reconnectPromise) return _reconnectPromise;
   if (!State.player || !SpotifyAPI.isLoggedIn()) return Promise.resolve(null);
   console.warn('[SDK] Reconnect —', reason);
@@ -154,7 +162,7 @@ function onPlayerStateChanged(state) {
 }
 
 // ── DEVICES ───────────────────────────────────────────────────────────────────
-async function loadDevices() {
+export async function loadDevices() {
   try {
     const devices = await SpotifyAPI.getDevices();
     const select  = document.getElementById('device-select');
@@ -206,7 +214,7 @@ setInterval(async () => {
 }, 15000);
 
 // ── NOW PLAYING ───────────────────────────────────────────────────────────────
-function renderNowPlaying(track) {
+export function renderNowPlaying(track) {
   document.getElementById('player-idle').classList.add('hidden');
   document.getElementById('now-playing').classList.remove('hidden');
 
@@ -234,7 +242,7 @@ function renderNowPlaying(track) {
 
 // Spotify Design Guidelines (v2.0.0): Cover nie weichzeichnen oder als Hintergrund verfremden —
 // erlaubt ist eine aus dem Cover gewonnene Farbe (Fallback #191414)
-function updateBackground(imageUrl) {
+export function updateBackground(imageUrl) {
   if (!imageUrl) return;
   const bg = document.getElementById('bg-blur');
   bg.classList.add('active');
@@ -265,7 +273,7 @@ function updateBackground(imageUrl) {
 // Vor/Zurück nie bei uns an (Play/Pause wirken direkt aufs Audio und gingen daher
 // trotzdem). Ein stummer Loop macht unsere Seite zum Ziel der Medientasten, auch
 // wenn das Fenster im Hintergrund ist.
-let _silentAudio = null;
+export let _silentAudio = null;
 function _getSilentAudio() {
   if (_silentAudio) return _silentAudio;
   // 1 Sekunde Stille als WAV (8 kHz, 16 bit, mono) — echte Stille, nicht stummgeschaltet,
@@ -282,7 +290,7 @@ function _getSilentAudio() {
 }
 
 // Hält den stummen Loop synchron zur Spotify-Wiedergabe
-function syncSilentAudio(playing) {
+export function syncSilentAudio(playing) {
   if (!('mediaSession' in navigator)) return;
   const a = _getSilentAudio();
   if (playing && a.paused) a.play().catch(() => { /* Autoplay vor erster Interaktion blockiert */ });
@@ -308,7 +316,7 @@ function registerMediaSessionHandlers() {
   set('seekbackward', (d) => { const s = (d.seekOffset || 10) * 1000; SpotifyAPI.seek(Math.max(0, State.position - s), State.deviceId).catch(()=>{}); });
 }
 
-function setupMediaSession() {
+export function setupMediaSession() {
   registerMediaSessionHandlers();
 }
 
@@ -352,14 +360,14 @@ function updateMiniPlayerPlayPause() {
 // ── NOTIFICATIONS ─────────────────────────────────────────────────────────────
 let _notificationsEnabled = false;
 
-function updateNotificationBtn() {
+export function updateNotificationBtn() {
   const btn = document.getElementById('notification-btn');
   if (!btn || !('Notification' in window)) { if (btn) btn.style.display = 'none'; return; }
   if (Notification.permission === 'granted') { _notificationsEnabled = true; btn.classList.add('active'); btn.title = I18N.t('msg_notifications_active'); }
   else if (Notification.permission === 'denied') { btn.style.opacity = '0.3'; }
 }
 
-async function requestNotificationPermission() {
+export async function requestNotificationPermission() {
   if (!('Notification' in window)) return false;
   if (Notification.permission === 'granted') { _notificationsEnabled = true; return true; }
   if (Notification.permission !== 'denied') {
@@ -391,7 +399,7 @@ function updatePlayPauseUI() {
 // ── PROGRESS ──────────────────────────────────────────────────────────────────
 let _progressTimer = null;
 
-function startProgressTimer() {
+export function startProgressTimer() {
   clearInterval(_progressTimer);
   _progressTimer = setInterval(() => {
     if (!State.isPlaying) return;
@@ -400,7 +408,7 @@ function startProgressTimer() {
   }, 1000);
 }
 
-function updateProgressUI() {
+export function updateProgressUI() {
   const pct = State.duration ? (State.position / State.duration) * 100 : 0;
   document.getElementById('progress-fill').style.width  = `${pct}%`;
   document.getElementById('progress-thumb').style.left  = `${pct}%`;
@@ -409,10 +417,10 @@ function updateProgressUI() {
 }
 
 // ── FULLSCREEN ────────────────────────────────────────────────────────────────
-function toggleFullscreen() { document.getElementById('fullscreen-overlay').classList.toggle('hidden'); }
+export function toggleFullscreen() { document.getElementById('fullscreen-overlay').classList.toggle('hidden'); }
 
 // ── VOLUME ────────────────────────────────────────────────────────────────────
-function setVolume(vol) {
+export function setVolume(vol) {
   State.volume = Math.max(0, Math.min(100, vol));
   document.getElementById('volume-slider').value = State.volume;
   State.player?.setVolume(State.volume / 100).catch(() => {});
@@ -422,7 +430,7 @@ function setVolume(vol) {
   document.getElementById('mute-icon')?.classList.toggle('hidden', !muted);
 }
 
-function toggleMute() {
+export function toggleMute() {
   if (State.isMuted) { State.isMuted = false; setVolume(State.prevVolume || 80); }
   else {
     State.prevVolume = State.volume; State.isMuted = true;

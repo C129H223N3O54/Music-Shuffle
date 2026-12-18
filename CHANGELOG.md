@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.2.0] — 2026-12-18 — Maintainability 4/4: ES modules
+
+Last of four maintainability steps (checks → logic/UI split → server split → ES modules).
+
+### Changed
+- **All 13 app files are ES modules** (no build step). `index.html` loads the Spotify SDK and `config.js` as classic scripts and then only `<script type="module" src="app.js">`; everything else comes via `import`. Before: 221 global names shared by all files. Now: 121 exported, 100 private to their file. Imports/exports were generated from a scope analysis (eslint-scope), not by hand.
+- **Server sandbox:** the shared files (`i18n.js`, `spotify-api.js`, `js/core.js`, `js/shuffle.js`, `js/playlist.js`) are still run in the vm sandbox per playlist job (own state, own `fetch`). New `sync-server/lib/esm-script.js` turns them into scripts first (import lines out, `export` dropped, line numbers kept).
+- **Tests:** with `window.__MS_TEST__` the new `js/test-hooks.js` exposes all exports as read-only getters; three tests that swapped app functions now use the page (toasts from the DOM, a full queue instead of a disabled refill) or the new `cancelRateLimitRetry()`.
+- Removed `cssUrl()` (unused since v2.0.0 — found by `no-unused-vars`, which now works across files).
+
+### Tests
+- `LINT-ESM`: shared files only use `import { a } from './x.js'` and `export function/const/let`, import only from each other, and convert cleanly for the sandbox. `LINT-LIST`: every web app `.js` is linted. `U46`: without test mode no app name is global and the app still starts without errors.
+
+---
+
 ## [2.1.6] — 2026-12-18 — Maintainability 3/4: Server split
 
 ### Changed

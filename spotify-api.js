@@ -5,7 +5,7 @@
 
 'use strict';
 
-const SpotifyAPI = (() => {
+export const SpotifyAPI = (() => {
 
   const SCOPES = [
     'user-read-playback-state', 'user-modify-playback-state',

@@ -7,6 +7,10 @@
    ═══════════════════════════════════════════════════════ */
 'use strict';
 
+import { SpotifyAPI } from '../spotify-api.js';
+import { LS, State, defaultFilters } from './core.js';
+
+
 // ── SMART SHUFFLE ─────────────────────────────────────────────────────────────
 // plays/now: Standard = echte Wiedergaben. Die Playlist-Erzeugung übergibt ihre
 // simulierten Wiedergaben (Titel hintereinander, Zeit = Summe der Songlängen).
@@ -34,7 +38,7 @@ function pickSmartArtist(artists, plays = State.stats.plays, now = Date.now()) {
 }
 
 // ── SHUFFLE ───────────────────────────────────────────────────────────────────
-function _buildPool(list) {
+export function _buildPool(list) {
   const pool = [];
   // Artists 5× gewichtet — jeder hat eine ganze Diskografie, ein Album nur sich selbst
   (list.artists || []).forEach(a => {
@@ -45,7 +49,7 @@ function _buildPool(list) {
   return pool;
 }
 
-function getBlacklistSet() {
+export function getBlacklistSet() {
   return State.blacklistEnabled ? new Set(State.blacklist.map(b => b.id)) : new Set();
 }
 
@@ -94,7 +98,7 @@ function _sourceUsable(p) {
        : SpotifyAPI.canUseGenre();
 }
 
-function chooseSource(list, { forQueue = false, ctx = null } = {}) {
+export function chooseSource(list, { forQueue = false, ctx = null } = {}) {
   if (State.roundRobin && list.artists?.length) {
     if (ctx) return _nextRoundRobinCtx(list, ctx.rr);
     let s = _nextRoundRobinArtist(list);
@@ -145,7 +149,7 @@ function _inFlightIds() {
 // ctx (nur Playlist-Erzeugung): eigene Kopie der Song-Sperre (ctx.lock) und der
 // schon gezogenen Titel (ctx.inFlight). Die Sperre ist dort immer aktiv, damit
 // kein Song doppelt in der Playlist landet; State.artistTrackHistory bleibt unberührt.
-async function fetchTrackFor(source, list, ctx = null) {
+export async function fetchTrackFor(source, list, ctx = null) {
   const filters   = list.filters || defaultFilters();
   // Playlist für unterwegs (v1.12.0): Songs aus früheren Playlists der Liste ausschließen
   const exclude   = ctx?.exclude?.size ? ctx.exclude : null;
@@ -172,7 +176,7 @@ async function fetchTrackFor(source, list, ctx = null) {
 // Sperrt einen gezogenen Song für seinen Artist — inklusive aller Versionen
 // (Single + Albumversion haben unterschiedliche IDs). track.artistId setzt
 // SpotifyAPI.getRandomTrack auf den Artist, für den gezogen wurde.
-function lockTrackForArtist(track, filters) {
+export function lockTrackForArtist(track, filters) {
   if (!track?.artistId || filters?.noRepeat === false) return;
   const arr = State.artistTrackHistory[track.artistId] || (State.artistTrackHistory[track.artistId] = []);
   let changed = false;

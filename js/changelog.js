@@ -5,7 +5,18 @@
 'use strict';
 
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
-const CHANGELOG = [
+export const CHANGELOG = [
+  {
+    version: '2.2.0',
+    date: '2026-12-18',
+    label: { de: 'Wartbarkeit 4/4: ES-Module', en: 'Maintainability 4/4: ES modules' },
+    changed: {
+      de: ['Interner Umbau ohne sichtbare Änderung: Alle App-Dateien sind jetzt ES-Module. Jede Datei sagt ausdrücklich, was sie von anderen braucht und was sie anbietet — 100 vorher globale Namen sind jetzt privat',
+           'Eine nicht mehr benutzte Hilfsfunktion entfernt (die automatische Prüfung findet so etwas jetzt)'],
+      en: ['Internal rework without visible change: all app files are now ES modules. Each file states explicitly what it needs from others and what it offers — 100 formerly global names are now private',
+           'Removed an unused helper function (the automatic checks now find such things)'],
+    },
+  },
   {
     version: '2.1.6',
     date: '2026-12-18',

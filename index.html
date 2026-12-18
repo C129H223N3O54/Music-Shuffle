@@ -723,21 +723,10 @@
   </div>
 
   <!-- Spotify SDK -->
-  <script src="i18n.js"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
   <script src="config.js"></script>
-  <script src="spotify-api.js"></script>
   <!-- App-Module (Reihenfolge wichtig: core zuerst, app.js startet alles) -->
-  <script src="js/core.js"></script>
-  <script src="js/sync.js"></script>
-  <script src="js/player.js"></script>
-  <script src="js/shuffle.js"></script>
-  <script src="js/queue.js"></script>
-  <script src="js/lists.js"></script>
-  <script src="js/playlist.js"></script>
-  <script src="js/playlist-ui.js"></script>
-  <script src="js/ui.js"></script>
-  <script src="js/changelog.js"></script>
-  <script src="app.js"></script>
+  <!-- ES-Module (v2.2.0): app.js lädt alles Weitere per import -->
+  <script type="module" src="app.js"></script>
 </body>
 </html>

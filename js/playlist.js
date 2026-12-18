@@ -9,7 +9,13 @@
    ═══════════════════════════════════════════════════════ */
 'use strict';
 
-const PLAYLIST_SIZE = 250;
+import { I18N } from '../i18n.js';
+import { SpotifyAPI } from '../spotify-api.js';
+import { LS, State, defaultFilters } from './core.js';
+import { _buildPool, chooseSource, fetchTrackFor } from './shuffle.js';
+
+
+export const PLAYLIST_SIZE = 250;
 
 // Fehlversuche in Folge, nach denen eine Quelle als erschöpft gilt
 // (alle passenden Songs sind schon in der Playlist).
@@ -21,12 +27,12 @@ const PLAYLIST_MAX_ERRORS = 8;
 
 function _lpReleaseEnd(d) { d = String(d || ''); return d.length === 4 ? d + '-12-31' : d.length === 7 ? d + '-31' : d; }
 // „Nur Neuerscheinungen der letzten n Monate" → Datum (JJJJ-MM-TT)
-function releasedAfterFor(months) {
+export function releasedAfterFor(months) {
   if (!months) return null;
   const d = new Date(); d.setMonth(d.getMonth() - months);
   return d.toISOString().slice(0, 10);
 }
-const PLAYLIST_SIZES = [100, 250, 500];
+export const PLAYLIST_SIZES = [100, 250, 500];
 
 function _cloneLock(lock) {
   const out = {};
@@ -47,7 +53,7 @@ function _cloneLock(lock) {
 // exclude (v1.12.0): Song-IDs aus früheren Playlists der Liste (Song-Gedächtnis) — kommen nicht
 // wieder, auch keine andere Version. Hat ein Künstler nichts Neues mehr, fällt er raus.
 // releasedAfter (v2.0.0, „Nur Neuerscheinungen"): nur Alben/Singles ab diesem Datum (JJJJ-MM-TT), ohne Genres.
-async function buildListPlaylistTracks(list, { size = PLAYLIST_SIZE, onProgress = null, signal = null,
+export async function buildListPlaylistTracks(list, { size = PLAYLIST_SIZE, onProgress = null, signal = null,
                                                resume = null, onCheckpoint = null, patient = false, exclude = null,
                                                releasedAfter = null } = {}) {
   if (releasedAfter) {
@@ -173,12 +179,12 @@ function _restorePlaylistState(s) {
 
 // Name der Playlist einer Liste. Weitere Playlists derselben Liste („Neue erstellen") werden
 // hochgezählt: „Music Shuffle – Metal", „… (2)", „… (3)". Die Nummer bleibt beim Aktualisieren.
-function listPlaylistName(list) { return `Music Shuffle – ${list.name}${list.playlistNo > 1 ? ` (${list.playlistNo})` : ''}`; }
+export function listPlaylistName(list) { return `Music Shuffle – ${list.name}${list.playlistNo > 1 ? ` (${list.playlistNo})` : ''}`; }
 // In Spotify umbenannt (v2.0.1)? Dann gehört die Playlist dem Nutzer: Music Shuffle fasst sie nicht
 // mehr an und legt eine neue an. Erkennung: Der Name beginnt nicht mehr mit „Music Shuffle – ".
 // Gibt den neuen Namen zurück, sonst null (auch wenn Spotify nicht antwortet — dann wie bisher).
 const OWN_PLAYLIST_PREFIX = 'Music Shuffle – ';
-async function linkedPlaylistRenamed(list) {
+export async function linkedPlaylistRenamed(list) {
   if (!list?.playlistId) return null;
   try {
     const n = await SpotifyAPI.getPlaylistName(list.playlistId);
@@ -187,14 +193,14 @@ async function linkedPlaylistRenamed(list) {
 }
 
 // Nächste freie Nummer für „Neue erstellen" (die erste Playlist zählt als 1)
-function nextListPlaylistNo(list) { return Math.max(list.playlistSeq || 1, list.playlistNo || 1) + 1; }
+export function nextListPlaylistNo(list) { return Math.max(list.playlistSeq || 1, list.playlistNo || 1) + 1; }
 
 // Schreibt die Titel in die Playlist der Liste (list.playlistId). Gibt es noch
 // keine oder ist sie weg (404/403), wird eine neue angelegt und verknüpft.
 // forceNew (v1.11.0): neue Playlist anlegen, obwohl eine verknüpft ist — die bisherige bleibt
 // unverändert in Spotify, die Liste zeigt danach auf die neue (künftige Aktualisierungen gehen dorthin).
 // append (v1.12.0, „Bestehende erweitern"): Songs an die verknüpfte Playlist anhängen.
-async function saveListPlaylist(list, uris, { forceNew = false, append = false, renameChecked = false } = {}) {
+export async function saveListPlaylist(list, uris, { forceNew = false, append = false, renameChecked = false } = {}) {
   let renamed = null;
   if (list.playlistId && !forceNew && !renameChecked && (renamed = await linkedPlaylistRenamed(list))) {
     console.warn(`[Playlist] Verknüpfte Playlist in Spotify umbenannt („${renamed}") — bleibt unverändert, lege neue an`);

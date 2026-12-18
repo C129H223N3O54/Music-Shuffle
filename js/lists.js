@@ -4,12 +4,19 @@
    ═══════════════════════════════════════════════════════ */
 'use strict';
 
+import { I18N } from '../i18n.js';
+import { SpotifyAPI } from '../spotify-api.js';
+import { ARTIST_FALLBACK_IMG, LS, State, defaultFilters, escHtml, normalizeList } from './core.js';
+import { fillQueue, renderQueue } from './queue.js';
+import { safeUrl, showToast, spotifyLink } from './ui.js';
+
+
 // ── LISTS ──────────────────────────────────────────────────────────────────────
-function getActiveList() {
+export function getActiveList() {
   return State.lists.find(l => l.id === State.activeListId) || State.lists[0] || null;
 }
 
-function renderLists() {
+export function renderLists() {
   const select = document.getElementById('list-select');
   select.innerHTML = '';
   State.lists.forEach(l => {
@@ -31,7 +38,7 @@ function renderLists() {
   }
 }
 
-function createList(name) {
+export function createList(name) {
   const list = { id: 'list_' + Date.now(), name: name.trim() || I18N.t('msg_new_list'), artists: [], albums: [], genres: [], filters: defaultFilters() };
   State.lists.push(list);
   State.activeListId = list.id;
@@ -39,14 +46,14 @@ function createList(name) {
   showToast(I18N.t('msg_list_created', { name: list.name }), 'success');
 }
 
-function deleteActiveList() {
+export function deleteActiveList() {
   if (!State.activeListId) return;
   State.lists     = State.lists.filter(l => l.id !== State.activeListId);
   State.activeListId = State.lists[0]?.id || null;
   LS.save(); renderLists(); renderArtistGrid(); renderAlbumGrid(); updateFiltersUI();
 }
 
-function renameActiveList(name) {
+export function renameActiveList(name) {
   const list = getActiveList();
   if (!list) return;
   list.name = name.trim() || list.name;
@@ -54,7 +61,7 @@ function renameActiveList(name) {
   showToast(I18N.t('toast_list_renamed'), 'success');
 }
 
-function duplicateActiveList() {
+export function duplicateActiveList() {
   const list = getActiveList();
   if (!list) return;
   const copy = {
@@ -71,7 +78,7 @@ function duplicateActiveList() {
   showToast(I18N.t('msg_list_created', { name: copy.name }), 'success');
 }
 
-function mergeListIntoActive(sourceId) {
+export function mergeListIntoActive(sourceId) {
   const target = getActiveList();
   const source = State.lists.find(l => l.id === sourceId);
   if (!target || !source || target.id === source.id) return;
@@ -84,7 +91,7 @@ function mergeListIntoActive(sourceId) {
 }
 
 // ── ARTIST GRID ───────────────────────────────────────────────────────────────
-function renderArtistGrid() {
+export function renderArtistGrid() {
   const grid  = document.getElementById('artist-grid');
   const empty = document.getElementById('list-empty');
   const list  = getActiveList();
@@ -130,7 +137,7 @@ function addArtistToList(artist) {
   showToast(`${artist.name} ${I18N.t('toast_artist_added')}`, 'success');
 }
 
-function toggleArtistFavorite(artistId) {
+export function toggleArtistFavorite(artistId) {
   const list   = getActiveList();
   const artist = list?.artists?.find(a => a.id === artistId);
   if (!artist) return;
@@ -139,7 +146,7 @@ function toggleArtistFavorite(artistId) {
   showToast(I18N.t(artist.favorite ? 'msg_favorite_on' : 'msg_favorite_off', { name: artist.name }), 'info');
 }
 
-function removeArtistFromList(artistId) {
+export function removeArtistFromList(artistId) {
   const list = getActiveList();
   if (!list) return;
   list.artists = list.artists.filter(a => a.id !== artistId);
@@ -149,7 +156,7 @@ function removeArtistFromList(artistId) {
 // ── ALBUM BROWSER ─────────────────────────────────────────────────────────────
 let _albumBrowserSelected = new Set();
 
-function _switchAlbumBrowserTab(tab) {
+export function _switchAlbumBrowserTab(tab) {
   const tabAlbums  = document.getElementById('tab-albums');
   const tabStatus  = document.getElementById('tab-trackstatus');
   const btnAlbums  = document.getElementById('tab-albums-btn');
@@ -215,7 +222,7 @@ async function renderTrackStatus(artistId, artistName) {
   }
 }
 
-async function showAlbumBrowser(artistId, artistName) {
+export async function showAlbumBrowser(artistId, artistName) {
   _albumBrowserSelected = new Set();
   document.getElementById('album-browser-title').textContent = artistName;
   document.getElementById('album-browser-sub').textContent   = I18N.t('msg_choose_albums');
@@ -278,7 +285,7 @@ async function showAlbumBrowser(artistId, artistName) {
   }
 }
 
-function addSelectedAlbumsToList() {
+export function addSelectedAlbumsToList() {
   const list = getActiveList();
   if (!list) return;
   const grid = document.getElementById('album-browser-grid');
@@ -295,7 +302,7 @@ function addSelectedAlbumsToList() {
   showToast(I18N.t('msg_albums_added', { n: added }), 'success');
 }
 
-function renderAlbumGrid() {
+export function renderAlbumGrid() {
   const list    = getActiveList();
   const albums  = list?.albums || [];
   const section = document.getElementById('album-section');
@@ -339,15 +346,14 @@ function renderAlbumGrid() {
 // ── GENRES ────────────────────────────────────────────────────────────────────
 let _allGenres = [];
 
-async function loadGenres() {
-  // Genre-Feature entfernt — getAvailableGenres existiert nicht mehr
+export async function loadGenres() {
   if (!_allGenres.length && typeof SpotifyAPI.getAvailableGenres === 'function') {
     _allGenres = SpotifyAPI.getAvailableGenres();
   }
   return _allGenres;
 }
 
-function renderGenreTags() {
+export function renderGenreTags() {
   const list      = getActiveList();
   const container = document.getElementById('genre-tags');
   if (!container) return;
@@ -379,7 +385,7 @@ function removeGenreFromList(genre) {
 let _searchTimer = null;
 const _selectedArtists = new Map();
 
-function setupSearch() {
+export function setupSearch() {
   const input   = document.getElementById('artist-search');
   const results = document.getElementById('search-results');
   const clearBtn = document.getElementById('clear-search');
@@ -452,7 +458,7 @@ async function doSearch(query, resultsEl) {
   }
 }
 
-function setupAlbumArtistSearch() {
+export function setupAlbumArtistSearch() {
   const input    = document.getElementById('album-artist-search');
   const results  = document.getElementById('album-artist-results');
   const clearBtn = document.getElementById('clear-album-search');
@@ -487,7 +493,7 @@ function setupAlbumArtistSearch() {
   document.addEventListener('click', e => { if (!e.target.closest('#album-search-section')) results.classList.add('hidden'); });
 }
 
-function setupGenreSearch() {
+export function setupGenreSearch() {
   const input    = document.getElementById('genre-search-input');
   const results  = document.getElementById('genre-results');
   const clearBtn = document.getElementById('genre-clear-btn');
@@ -507,7 +513,7 @@ function setupGenreSearch() {
   });
 }
 
-function showGenreResults(query, resultsEl) {
+export function showGenreResults(query, resultsEl) {
   const filtered = query ? _allGenres.filter(g => g.includes(query)).slice(0, 20) : _allGenres.slice(0, 20);
   const list     = getActiveList();
   const existing = new Set(list?.genres || []);
@@ -536,7 +542,7 @@ function showGenreResults(query, resultsEl) {
 }
 
 // ── FILTERS ───────────────────────────────────────────────────────────────────
-function updateFiltersUI() {
+export function updateFiltersUI() {
   const list = getActiveList();
   const f    = list?.filters || defaultFilters();
   document.getElementById('filter-no-live').checked = !!f.noLive;
@@ -562,7 +568,7 @@ function updateFiltersUI() {
   updateFiltersBadge(f);
 }
 
-function saveFilters() {
+export function saveFilters() {
   const list = getActiveList();
   if (!list) return;
   list.filters = {
@@ -605,7 +611,7 @@ function updateFiltersBadge(f) {
 }
 
 // ── MERGE MODAL ───────────────────────────────────────────────────────────────
-function showMergeModal() {
+export function showMergeModal() {
   const select = document.getElementById('merge-list-select');
   if (!select) return;
   select.innerHTML = '';
@@ -621,7 +627,7 @@ function showMergeModal() {
 }
 
 // ── IMPORT / EXPORT ───────────────────────────────────────────────────────────
-function exportLists() {
+export function exportLists() {
   const blob = new Blob([JSON.stringify({ lists: State.lists, version: 1 }, null, 2)], { type: 'application/json' });
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement('a');
@@ -630,7 +636,7 @@ function exportLists() {
   showToast(I18N.t('toast_exported'), 'success');
 }
 
-function importLists(file) {
+export function importLists(file) {
   const reader = new FileReader();
   reader.onload = e => {
     try {
@@ -654,7 +660,7 @@ function importLists(file) {
 }
 
 // ── AKTIVE LISTE ──────────────────────────────────────────────────────────────
-function switchActiveList(id) {
+export function switchActiveList(id) {
   State.activeListId = id;
   const sel = document.getElementById('list-select');
   if (sel) sel.value = id;

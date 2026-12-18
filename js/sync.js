@@ -4,8 +4,12 @@
    ═══════════════════════════════════════════════════════ */
 'use strict';
 
+import { SpotifyAPI } from '../spotify-api.js';
+import { LS, State, isSpotifyId, normalizeList } from './core.js';
+
+
 // ── SYNC ──────────────────────────────────────────────────────────────────────
-const Sync = {
+export const Sync = {
   get url()       { return window.SPOTIFY_CONFIG?.syncUrl   || null; },
   get statsSync() { return window.SPOTIFY_CONFIG?.syncStats !== false; }, // default true wenn syncUrl gesetzt
 
