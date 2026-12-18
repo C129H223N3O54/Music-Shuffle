@@ -7,6 +7,15 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '2.1.5',
+    date: '2026-12-18',
+    label: { de: 'Wartbarkeit 2/4: Logik und Oberfläche getrennt', en: 'Maintainability 2/4: Logic and UI split' },
+    changed: {
+      de: ['Interner Umbau ohne sichtbare Änderung: Die Logik, die auch der Server für die Playlist für unterwegs nutzt, ist jetzt sauber von der Bedienoberfläche getrennt (neue Dateien queue.js und playlist-ui.js). Eine automatische Prüfung hält das künftig so'],
+      en: ['Internal rework without visible change: the logic the server also uses for the playlist to go is now cleanly separated from the user interface (new files queue.js and playlist-ui.js). An automatic check keeps it that way'],
+    },
+  },
+  {
     version: '2.1.4',
     date: '2026-12-18',
     label: { de: 'Wartbarkeit 1/4: Prüfungen', en: 'Maintainability 1/4: Checks' },

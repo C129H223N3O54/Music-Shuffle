@@ -374,3 +374,42 @@ function showChangelog() {
 
   modal.classList.remove('hidden');
 }
+
+
+
+// ── TOAST ──────────────────────────────────────────────────────────────────────
+function showToast(msg, type = 'info') {
+  const container = document.getElementById('toast-container');
+  const toast     = document.createElement('div');
+  toast.className = `toast toast-${type}`;
+  toast.textContent = msg;
+  container.appendChild(toast);
+  setTimeout(() => { toast.classList.add('removing'); setTimeout(() => toast.remove(), 400); }, 3000);
+}
+
+// ── BILD-URLS (aus core.js, v2.1.5) ───────────────────────────────────────────
+// Nur echte Bild-URLs zulassen (Spotify-CDN ist https). Verhindert, dass manipulierte
+// Listen-/Sync-Daten über src="…" oder url(…) Code einschleusen.
+function _validImageUrl(url) {
+  if (typeof url !== 'string' || !url) return '';
+  if (url === ARTIST_FALLBACK_IMG) return url;
+  try {
+    const u = new URL(url, location.href);
+    return (u.protocol === 'https:' || u.origin === location.origin) ? u.href : '';
+  } catch { return ''; }
+}
+function safeUrl(url) { return escHtml(_validImageUrl(url)); }        // für HTML-Attribute
+function cssUrl(url) {                                                  // für style.backgroundImage
+  const u = _validImageUrl(url);
+  return u ? `url("${u.replace(/["\\\n]/g, encodeURIComponent)}")` : 'none';
+}
+
+// Kaputte Bilder (z.B. abgelaufene Cover-URLs): Platzhalter statt Broken-Icon.
+// Ein globaler Listener ersetzt die früheren inline onerror-Attribute (CSP-tauglich).
+document.addEventListener('error', e => {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement) || img.dataset.failed) return;
+  img.dataset.failed = '1';
+  if (img.classList.contains('artist-card-img')) img.src = ARTIST_FALLBACK_IMG;
+  else img.style.background = '#282828';
+}, true);

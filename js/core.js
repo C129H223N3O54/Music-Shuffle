@@ -5,7 +5,7 @@
 'use strict';
 
 // ── VERSION ───────────────────────────────────────────────────────────────────
-const APP_VERSION = '2.1.4';
+const APP_VERSION = '2.1.5';
 
 // ── STATE ─────────────────────────────────────────────────────────────────────
 const State = {
@@ -147,49 +147,12 @@ function defaultFilters() { return { noLive: false, noInstrumental: false, noAco
 // Platzhalterbild für Künstler ohne (funktionierendes) Bild
 const ARTIST_FALLBACK_IMG = "data:image/svg+xml,%3Csvg viewBox='0 0 60 60' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle cx='30' cy='30' r='30' fill='%23282828'/%3E%3Ccircle cx='30' cy='24' r='10' fill='%23444'/%3E%3Cellipse cx='30' cy='50' rx='18' ry='12' fill='%23444'/%3E%3C/svg%3E";
 
-
-// ── TOAST ──────────────────────────────────────────────────────────────────────
-function showToast(msg, type = 'info') {
-  const container = document.getElementById('toast-container');
-  const toast     = document.createElement('div');
-  toast.className = `toast toast-${type}`;
-  toast.textContent = msg;
-  container.appendChild(toast);
-  setTimeout(() => { toast.classList.add('removing'); setTimeout(() => toast.remove(), 400); }, 3000);
-}
-
 // ── UTILS ──────────────────────────────────────────────────────────────────────
 function msToTime(ms) {
   if (!ms || isNaN(ms)) return '0:00';
   const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
 }
-
-// Nur echte Bild-URLs zulassen (Spotify-CDN ist https). Verhindert, dass manipulierte
-// Listen-/Sync-Daten über src="…" oder url(…) Code einschleusen.
-function _validImageUrl(url) {
-  if (typeof url !== 'string' || !url) return '';
-  if (url === ARTIST_FALLBACK_IMG) return url;
-  try {
-    const u = new URL(url, location.href);
-    return (u.protocol === 'https:' || u.origin === location.origin) ? u.href : '';
-  } catch { return ''; }
-}
-function safeUrl(url) { return escHtml(_validImageUrl(url)); }        // für HTML-Attribute
-function cssUrl(url) {                                                  // für style.backgroundImage
-  const u = _validImageUrl(url);
-  return u ? `url("${u.replace(/["\\\n]/g, encodeURIComponent)}")` : 'none';
-}
-
-// Kaputte Bilder (z.B. abgelaufene Cover-URLs): Platzhalter statt Broken-Icon.
-// Ein globaler Listener ersetzt die früheren inline onerror-Attribute (CSP-tauglich).
-document.addEventListener('error', e => {
-  const img = e.target;
-  if (!(img instanceof HTMLImageElement) || img.dataset.failed) return;
-  img.dataset.failed = '1';
-  if (img.classList.contains('artist-card-img')) img.src = ARTIST_FALLBACK_IMG;
-  else img.style.background = '#282828';
-}, true);
 
 function escHtml(str) {
   if (!str) return '';
