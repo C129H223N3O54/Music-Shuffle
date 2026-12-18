@@ -90,6 +90,9 @@ const AUTH_ENABLED    = ALLOWED_USERS.length > 0;
 // v2.1.1: ohne ALLOWED_USERS ist die API gesperrt (fail closed) — offen nur mit ausdrücklichem ALLOW_OPEN=1
 // (lokale Tests/Entwicklung). Vorher lief sie dann offen für jeden, der die Adresse kennt.
 const ALLOW_OPEN      = process.env.ALLOW_OPEN === '1';
+// Notschalter (v2.1.3): CSP_REPORT_ONLY=1 in data/.env schickt die strenge CSP wieder nur als
+// „Report-Only" (meldet statt zu blockieren), falls sie nach einer Spotify-Änderung etwas sperrt.
+const CSP_REPORT_ONLY = process.env.CSP_REPORT_ONLY === '1';
 
 // Album- und Songlisten höchstens 30 Tage (Spotify Developer Terms IV.3, v2.0.0: Inhalte nicht dauerhaft
 // speichern). Die App fragt nach 7 bzw. 21 Tagen neu; scheitert das, gilt der alte Stand bis Tag 30.
@@ -400,9 +403,11 @@ const STATIC_HEADERS = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
 };
 
-// ── STRENGE CSP (v2.1.2) — zunächst nur „Report-Only": Verstöße erscheinen in der Browser-Konsole,
-// blockiert wird nichts. Gegenüber der durchgesetzten CSP (index.html): keine Inline-Styles,
-// Verbindungen nur zu Spotify und zum Sync-Server, Frames nur vom Spotify-Player.
+// ── STRENGE CSP — v2.1.2 Probelauf (Report-Only), seit v2.1.3 durchgesetzt (Header zu index.html).
+// Gegenüber der Grund-CSP im <meta> von index.html: keine Inline-Styles, Verbindungen nur zu
+// Spotify und zum Sync-Server, Frames nur vom Spotify-Player. Beide gelten — es zählt die strengere.
+// Netzwerk-Mitschnitt im Echtbetrieb (18.12.2026): die Seite selbst spricht nur mit sich, api.spotify.com,
+// i.scdn.co (Bilder) und sdk.scdn.co; Audio/Lizenz/Dealer laufen im Player-iframe mit eigener CSP.
 // Der Sync-Server aus config.js (syncUrl) wird automatisch erlaubt.
 let _syncOriginCache = { mtime: 0, origin: '' };
 function syncOriginFromConfig() {
@@ -436,7 +441,7 @@ function sendStatic(req, res, file, { cache = 'no-cache' } = {}) {
     const isHtml = path.extname(file).toLowerCase() === '.html';
     res.writeHead(200, {
       ...STATIC_HEADERS,
-      ...(isHtml ? { 'Content-Security-Policy-Report-Only': strictCsp() } : {}),
+      ...(isHtml ? (CSP_REPORT_ONLY ? { 'Content-Security-Policy-Report-Only': strictCsp() } : { 'Content-Security-Policy': strictCsp() }) : {}),
       'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
       'Content-Length': st.size,
       'Cache-Control': cache,

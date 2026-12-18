@@ -22,8 +22,9 @@ Out of scope: Spotify's own services and SDK, and instances where `ALLOW_OPEN=1`
 
 - The app uses Spotify OAuth PKCE; tokens stay in the browser (`localStorage`). A strict CSP
   (no inline scripts, only own scripts + the Spotify SDK) and escaping of all rendered data
-  protect them against XSS. A stricter policy (no inline styles, connections only to Spotify and
-  the sync server) is sent as `Content-Security-Policy-Report-Only` and will be enforced next.
+  protect them against XSS. The server additionally enforces a stricter policy for the page
+  (no inline styles, connections only to Spotify and the sync server, frames only from the
+  Spotify player, `frame-ancestors 'none'`).
 - The sync server accepts only Spotify users listed in `ALLOWED_USERS` (token checked against
   Spotify `/v1/me`). Without `ALLOWED_USERS` the API is locked.
 - The server's own Spotify grant (`data/spotify-grant.json`, mode 600) never leaves the server.

@@ -7,6 +7,17 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '2.1.3',
+    date: '2026-12-18',
+    label: { de: 'Strenge CSP aktiv', en: 'Strict CSP enforced' },
+    changed: {
+      de: ['Die strengere Content-Security-Policy ist jetzt aktiv: keine Inline-Styles, Verbindungen nur zu Spotify und zum Sync-Server, Einbetten in fremde Seiten verboten. Im Probelauf gab es keinen einzigen Verstoß',
+           'Notschalter für Selbsthoster: CSP_REPORT_ONLY=1 in data/.env meldet nur statt zu blockieren'],
+      en: ['The stricter Content Security Policy is now enforced: no inline styles, connections only to Spotify and the sync server, no embedding in other sites. The trial showed zero violations',
+           'Kill switch for self-hosters: CSP_REPORT_ONLY=1 in data/.env only reports instead of blocking'],
+    },
+  },
+  {
     version: '2.1.2',
     date: '2026-12-17',
     label: { de: 'Strengere CSP (Probelauf)', en: 'Stricter CSP (trial)' },
