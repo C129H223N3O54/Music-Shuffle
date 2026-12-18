@@ -59,17 +59,17 @@
       <div class="sidebar-header">
         <div class="user-info" id="user-info">
           <span class="sf-logo sf-logo-sm" title="Sideforge"></span>
-          <button id="changelog-btn" class="btn-icon" title="Changelog / Version" data-i18n-title="tip_changelog" style="font-size:0.7rem;font-weight:700;color:var(--text3);border:1px solid var(--border);border-radius:4px;padding:2px 6px;height:auto;width:auto;">
+          <button id="changelog-btn" class="btn-icon" title="Changelog / Version" data-i18n-title="tip_changelog">
             v<span id="app-version">1.0.0</span>
           </button>
-          <button id="update-btn" class="btn-icon hidden" title="Neue Version verfügbar – neu laden" data-i18n-title="tip_update" style="font-size:0.7rem;font-weight:700;color:#1A1A1A;background:var(--accent);border-radius:4px;padding:2px 6px;height:auto;width:auto;"></button>
-          <button id="theme-btn" class="btn-icon" title="Light/Dark Mode" data-i18n-title="tip_theme" style="font-size:1rem;width:auto;padding:0 4px">
+          <button id="update-btn" class="btn-icon hidden" title="Neue Version verfügbar – neu laden" data-i18n-title="tip_update"></button>
+          <button id="theme-btn" class="btn-icon" title="Light/Dark Mode" data-i18n-title="tip_theme">
             <span id="theme-icon">🌙</span>
           </button>
-          <button id="lang-btn" class="btn-icon" title="Switch language / Sprache wechseln" style="font-size:0.75rem;font-weight:700;letter-spacing:0.03em;width:auto;padding:0 6px">
+          <button id="lang-btn" class="btn-icon" title="Switch language / Sprache wechseln">
             <span id="lang-label">EN</span>
           </button>
-          <button id="sync-indicator" class="btn-icon" title="Sync" data-i18n-title="tip_sync" style="color:var(--text3)">
+          <button id="sync-indicator" class="btn-icon" title="Sync" data-i18n-title="tip_sync">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
           </button>
           <button id="sync-btn" class="btn-icon" title="Listen synchronisieren" data-i18n-title="tip_sync_lists">
@@ -134,7 +134,7 @@
             <button id="list-playlist-btn" class="list-dropdown-item" data-i18n="list_playlist">🎵 Playlist für unterwegs</button>
             <button id="export-lists-btn" class="list-dropdown-item" data-i18n="list_export">📤 Exportieren</button>
             <button id="import-lists-btn" class="list-dropdown-item" data-i18n="list_import">📥 Importieren</button>
-            <hr style="border:none;border-top:1px solid var(--border);margin:4px 2px"/>
+            <hr class="menu-sep"/>
             <button id="delete-list-btn" class="list-dropdown-item danger-text" data-i18n="list_delete">🗑️ Liste löschen</button>
           </div>
         </div>
@@ -213,10 +213,10 @@
               <input type="checkbox" id="filter-no-intro" />
               <span data-i18n="filter_no_intro">🚪 Keine Intros</span>
             </label>
-            <div class="filter-row" style="display:flex;align-items:center;gap:8px">
-              <span data-i18n="filter_artist_repeat_limit" style="font-size:0.8rem;color:var(--text2)">🔁 Artist-Wiederholung nach</span>
-              <input type="number" id="filter-artist-repeat-limit" min="1" max="50" value="3" style="width:52px;padding:4px 6px;background:var(--bg3);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:0.8rem;text-align:center" />
-              <span data-i18n="filter_artist_repeat_limit_suffix" style="font-size:0.8rem;color:var(--text2)">Tracks</span>
+            <div class="filter-row filter-row-inline">
+              <span class="filter-inline-text" data-i18n="filter_artist_repeat_limit">🔁 Artist-Wiederholung nach</span>
+              <input type="number" id="filter-artist-repeat-limit" min="1" max="50" value="3" />
+              <span class="filter-inline-text" data-i18n="filter_artist_repeat_limit_suffix">Tracks</span>
             </div>
             <label class="filter-row checkbox-row">
               <input type="checkbox" id="filter-no-repeat" checked />
@@ -240,12 +240,12 @@
             <select id="mobile-device-select" class="mobile-device-select">
               <option value="">— Gerät wählen —</option>
             </select>
-            <button id="mobile-refresh-devices" class="btn-icon" style="padding:0;width:20px;height:20px">
+            <button id="mobile-refresh-devices" class="btn-icon">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 102.13-9.36L1 10"/></svg>
             </button>
           </div>
-        <div class="mobile-shuffle-bar" style="padding-top:0">
-          <button id="mobile-shuffle-btn" class="btn-shuffle-big" style="width:100%">
+        <div class="mobile-shuffle-bar mobile-shuffle-bar-flush">
+          <button id="mobile-shuffle-btn" class="btn-shuffle-big">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="18" height="18"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
             <span data-i18n="player_shuffle">SHUFFLE</span>
           </button>
@@ -254,13 +254,13 @@
 
         <!-- Artists grid -->
         <div id="artist-section-header" class="section-divider">
-          <span id="artist-section-label">🎤 Künstler <span id="artist-count" style="color:var(--text3);font-weight:400"></span></span>
+          <span id="artist-section-label">🎤 Künstler <span id="artist-count"></span></span>
         </div>
         <div id="artist-grid" class="artist-grid"></div>
         <!-- Albums section -->
         <div id="album-section" class="hidden">
           <div class="section-divider">
-            <span id="album-section-label">🎵 Alben <span id="album-count" style="color:var(--text3);font-weight:400"></span></span>
+            <span id="album-section-label">🎵 Alben <span id="album-count"></span></span>
           </div>
           <div id="album-grid" class="album-grid"></div>
         </div>
@@ -288,7 +288,7 @@
       <div class="sidebar-view" id="view-history">
         <div class="view-header">
           <h3 data-i18n="history_title">Verlauf</h3>
-          <div style="display:flex;gap:6px;align-items:center">
+          <div class="view-actions">
             <button id="only-new-btn" class="btn-small" title="Nur Songs die noch nicht gespielt wurden" data-i18n-title="tip_only_new" data-i18n="history_only_new">🆕 Nur neue</button>
             <button id="create-playlist-btn" class="btn-small" title="Als Spotify-Playlist speichern" data-i18n-title="tip_save_playlist" data-i18n="history_playlist">🎵 Playlist</button>
             <button id="clear-history-btn" class="btn-small danger-text" data-i18n="history_clear">Leeren</button>
@@ -304,7 +304,7 @@
       <div class="sidebar-view" id="view-stats">
         <div class="view-header">
           <h3 data-i18n="stats_title">Statistiken</h3>
-          <div style="display:flex;gap:6px;align-items:center">
+          <div class="view-actions">
             <button id="clear-track-history-btn" class="btn-small danger-text" data-i18n="stats_clear_history" title="Track-History löschen — alle Tracks werden wieder freigegeben" data-i18n-title="tip_clear_track_history">🗑️ History</button>
             <select id="stats-range" class="mini-select">
             <option value="7" data-i18n="stats_range_7">7 Tage</option>
@@ -324,9 +324,9 @@
             <div id="stats-top-artists" class="stats-bars"></div>
           </div>
           <div class="stat-section">
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-              <h4 style="margin:0">🎵 Top Songs</h4>
-              <button id="stats-songs-expand" class="btn-small" style="font-size:0.7rem">Alle anzeigen</button>
+            <div class="stat-section-head">
+              <h4>🎵 Top Songs</h4>
+              <button id="stats-songs-expand" class="btn-small">Alle anzeigen</button>
             </div>
             <div id="stats-top-songs" class="stats-bars"></div>
           </div>
@@ -334,7 +334,7 @@
             <h4>📅 Sessions (letzte Wochen)</h4>
             <div id="stats-sessions" class="stats-chart-wrap"></div>
           </div>
-          <button id="reset-stats-btn" class="btn-small danger-text" style="margin-top:12px" data-i18n="stats_reset">Stats zurücksetzen</button>
+          <button id="reset-stats-btn" class="btn-small danger-text" data-i18n="stats_reset">Stats zurücksetzen</button>
         </div>
       </div>
 
@@ -342,7 +342,7 @@
       <div class="sidebar-view" id="view-shufflelog">
         <div class="view-header">
           <h3 data-i18n="log_title">Shuffle-Log</h3>
-          <div style="display:flex;gap:6px;align-items:center">
+          <div class="view-actions">
             <label class="toggle-label" title="Smart Shuffle — Artists die lange nicht gespielt wurden kommen öfter dran" data-i18n-title="tip_smart_shuffle">
               <input type="checkbox" id="smart-shuffle-toggle" checked />
               <span class="toggle-switch"></span>
@@ -499,7 +499,7 @@
           </div>
 
           <!-- Shuffle button -->
-          <button id="shuffle-btn" class="btn-shuffle-big" style="margin-top:8px">
+          <button id="shuffle-btn" class="btn-shuffle-big">
             <span class="dice-anim" id="dice-main">🎲</span>
             <span data-i18n="player_shuffle">SHUFFLE</span>
           </button>
@@ -593,19 +593,19 @@
     <div class="modal modal-wide">
       <h3 id="album-browser-title">Diskografie</h3>
       <!-- Tabs -->
-      <div style="display:flex;gap:4px;margin:8px 0 16px;border-bottom:1px solid var(--border);padding-bottom:0">
+      <div class="album-browser-tabs">
         <button id="tab-albums-btn" class="album-browser-tab active" data-i18n="tab_albums">🎵 Alben</button>
         <button id="tab-trackstatus-btn" class="album-browser-tab" data-i18n="tab_track_status">📊 Track-Status</button>
       </div>
       <!-- Tab: Alben -->
       <div id="tab-albums">
         <p class="modal-sub" id="album-browser-sub">Wähle Alben aus um sie zur Liste hinzuzufügen</p>
-        <div id="album-browser-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;max-height:55vh;overflow-y:auto;margin:8px 0"></div>
+        <div id="album-browser-grid"></div>
       </div>
       <!-- Tab: Track-Status -->
       <div id="tab-trackstatus" class="hidden">
-        <p class="modal-sub" id="trackstatus-sub" style="margin-bottom:8px"></p>
-        <div id="trackstatus-list" style="max-height:55vh;overflow-y:auto;display:flex;flex-direction:column;gap:4px"></div>
+        <p class="modal-sub" id="trackstatus-sub"></p>
+        <div id="trackstatus-list"></div>
       </div>
       <div class="modal-btns">
         <button class="btn-secondary" id="close-album-browser">Schließen</button>
@@ -617,12 +617,12 @@
   <!-- List Options Bottom Sheet -->
   <!-- Changelog Modal -->
   <div id="modal-changelog" class="modal-overlay hidden">
-    <div class="modal" style="max-width:520px;max-height:80vh;display:flex;flex-direction:column">
-      <div style="display:flex;align-items:center;justify-content:space-between;flex-shrink:0;margin-bottom:12px">
-        <h3 style="margin:0">📋 Changelog</h3>
+    <div class="modal modal-changelog">
+      <div class="changelog-head">
+        <h3>📋 Changelog</h3>
         <button class="btn-secondary" id="close-changelog">✕ Schließen</button>
       </div>
-      <div id="changelog-content" style="overflow-y:auto;flex:1"></div>
+      <div id="changelog-content"></div>
     </div>
   </div>
 
@@ -630,14 +630,14 @@
   <div id="modal-artist-stats" class="modal-overlay hidden">
     <div class="modal">
       <h3>🎸 <span id="artist-stats-name"></span></h3>
-      <div class="stats-grid" style="margin:16px 0">
+      <div class="stats-grid artist-stats-grid">
         <div class="stat-card"><div class="stat-value" id="artist-stats-plays">0</div><div class="stat-label" data-i18n="stats_plays">🎵 Songs gespielt</div></div>
         <div class="stat-card"><div class="stat-value" id="artist-stats-time">0</div><div class="stat-label" data-i18n="stats_time">⏱️ Hörzeit</div></div>
       </div>
-      <p style="font-size:0.78rem;color:var(--text3);margin-bottom:12px">Zuletzt gespielt: <span id="artist-stats-last">—</span></p>
-      <h4 style="font-size:0.82rem;font-weight:700;color:var(--text2);margin-bottom:8px">🏆 Top Songs</h4>
+      <p class="artist-stats-last">Zuletzt gespielt: <span id="artist-stats-last">—</span></p>
+      <h4 class="artist-stats-top">🏆 Top Songs</h4>
       <div id="artist-stats-songs" class="stats-bars"></div>
-      <div class="modal-btns" style="margin-top:20px">
+      <div class="modal-btns artist-stats-btns">
         <button class="btn-secondary" id="close-artist-stats" data-i18n="artist_stats_close">Schließen</button>
       </div>
     </div>
@@ -648,7 +648,7 @@
     <div class="modal">
       <h3 data-i18n="list_merge_title">🔀 Liste einmischen</h3>
       <p class="modal-text" data-i18n="list_merge_sub">Welche Liste soll in die aktive Liste eingemischt werden?</p>
-      <select id="merge-list-select" class="list-select" style="width:100%;margin-bottom:20px"></select>
+      <select id="merge-list-select" class="list-select"></select>
       <div class="modal-btns">
         <button class="btn-secondary" id="cancel-merge-list" data-i18n="btn_cancel">Abbrechen</button>
         <button class="btn-primary" id="confirm-merge-list" data-i18n="btn_merge">Einmischen</button>

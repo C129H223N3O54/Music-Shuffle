@@ -23,7 +23,7 @@
 document.addEventListener('DOMContentLoaded', async () => {
   // Clickjacking-Schutz: nicht in fremden iframes laufen (die App enthält Login + Player)
   if (window.top !== window.self) {
-    document.body.innerHTML = `<p style="padding:2rem;font-family:Verdana">${escHtml(I18N.t('msg_no_embed'))}</p>`;
+    document.body.innerHTML = `<p class="no-embed">${escHtml(I18N.t('msg_no_embed'))}</p>`;
     return;
   }
   LS.load();

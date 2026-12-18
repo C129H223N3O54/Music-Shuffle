@@ -400,11 +400,43 @@ const STATIC_HEADERS = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
 };
 
+// ── STRENGE CSP (v2.1.2) — zunächst nur „Report-Only": Verstöße erscheinen in der Browser-Konsole,
+// blockiert wird nichts. Gegenüber der durchgesetzten CSP (index.html): keine Inline-Styles,
+// Verbindungen nur zu Spotify und zum Sync-Server, Frames nur vom Spotify-Player.
+// Der Sync-Server aus config.js (syncUrl) wird automatisch erlaubt.
+let _syncOriginCache = { mtime: 0, origin: '' };
+function syncOriginFromConfig() {
+  try {
+    const st = fs.statSync(CONFIG_FILE);
+    if (st.mtimeMs === _syncOriginCache.mtime) return _syncOriginCache.origin;
+    let origin = '';
+    for (const line of fs.readFileSync(CONFIG_FILE, 'utf8').split('\n')) {
+      if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue; // auskommentierte Zeilen zählen nicht
+      const m = /\bsyncUrl\s*:\s*(['"])(.*?)\1/.exec(line);
+      if (m) { try { const u = new URL(m[2]); if (/^https?:$/.test(u.protocol)) origin = u.origin; } catch {} break; }
+    }
+    _syncOriginCache = { mtime: st.mtimeMs, origin };
+    return origin;
+  } catch { return ''; }
+}
+function strictCsp() {
+  const sync = syncOriginFromConfig();
+  return [
+    "default-src 'self'", "script-src 'self' https://sdk.scdn.co", "style-src 'self'",
+    "img-src 'self' https: data: blob:", "media-src 'self' blob: https:",
+    `connect-src 'self' https://api.spotify.com https://accounts.spotify.com${sync ? ' ' + sync : ''}`,
+    'frame-src https://sdk.scdn.co', "worker-src 'self'", "manifest-src 'self'", "font-src 'self' data:",
+    "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
+  ].join('; ');
+}
+
 function sendStatic(req, res, file, { cache = 'no-cache' } = {}) {
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404, STATIC_HEADERS); return res.end('Not found'); }
+    const isHtml = path.extname(file).toLowerCase() === '.html';
     res.writeHead(200, {
       ...STATIC_HEADERS,
+      ...(isHtml ? { 'Content-Security-Policy-Report-Only': strictCsp() } : {}),
       'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
       'Content-Length': st.size,
       'Cache-Control': cache,

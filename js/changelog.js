@@ -7,6 +7,19 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 const CHANGELOG = [
   {
+    version: '2.1.2',
+    date: '2026-12-17',
+    label: { de: 'Strengere CSP (Probelauf)', en: 'Stricter CSP (trial)' },
+    changed: {
+      de: ['Alle Inline-Styles in CSS-Klassen umgezogen — sieht genauso aus wie vorher, ermöglicht aber eine strengere Content-Security-Policy',
+           'Strengere CSP im Probelauf: keine Inline-Styles, Verbindungen nur zu Spotify und zum Sync-Server. Verstöße erscheinen nur in der Browser-Konsole, blockiert wird noch nichts',
+           'Release-Workflow nutzt eine fest gepinnte GitHub Action'],
+      en: ['All inline styles moved to CSS classes — looks exactly the same, but allows a stricter Content Security Policy',
+           'Stricter CSP as a trial: no inline styles, connections only to Spotify and the sync server. Violations only show up in the browser console, nothing is blocked yet',
+           'Release workflow uses a pinned GitHub Action'],
+    },
+  },
+  {
     version: '2.1.1',
     date: '2026-12-17',
     label: { de: 'Sicherheits-Härtung', en: 'Security Hardening' },
