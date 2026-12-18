@@ -25,6 +25,8 @@ cd tests && npm install && npx playwright install chromium   # einmalig
 node tests/run-all.js
 ```
 In der Claude-Sitzung ist der Chromium-Download gesperrt → `CHROMIUM_PATH=/usr/bin/google-chrome node tests/run-all.js`.
+- `tests/lint.test.js` (ESLint, v2.1.4): `no-undef` kennt die Top-Level-Namen aller Browser-Skripte, `LINT0` verbietet doppelte Top-Level-Namen. Neue Browser-Datei → in `BROWSER` (Reihenfolge wie `index.html`) eintragen.
+- GitHub Actions `.github/workflows/test.yml` führt alle Suiten bei jedem PR und Push auf `main` aus; das Ruleset verlangt den Check `tests` → Merge nur bei grün. Actions immer auf Commit-SHA pinnen.
 
 ## Release-Checkliste
 1. `APP_VERSION` in `js/core.js`

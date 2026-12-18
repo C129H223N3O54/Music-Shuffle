@@ -1,0 +1,41 @@
+# Tests bei jedem Pull Request und jedem Push auf main (v2.1.4).
+# Prüft Lint, Logik, Sync-Server, Server-Playlist, Deploy, UI (Chromium) und Fairness —
+# dieselben Suiten wie lokal: node tests/run-all.js. Der Merge-Schutz im Ruleset verlangt,
+# dass der Check „tests“ grün ist.
+name: Tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Actions auf feste Commits gepinnt (Supply Chain)
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+      - name: Abhängigkeiten der Tests
+        working-directory: tests
+        run: npm ci
+      - name: Chromium für die UI-Tests
+        working-directory: tests
+        run: npx playwright install --with-deps chromium
+      - name: Alle Testsuiten
+        run: node tests/run-all.js

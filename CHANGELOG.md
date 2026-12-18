@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.4] — 2026-12-18 — Maintainability 1/4: Checks
+
+First of four maintainability steps (checks → split logic/UI → split server → ES modules).
+
+### Added
+- **Lint suite** `tests/lint.test.js` (ESLint 9, `eslint:recommended` + security and error-prone rules: `no-eval`, `no-implied-eval`, `no-new-func`, `eqeqeq` smart, `no-var`, `prefer-const`, …). For the classic browser scripts it collects all top-level names and hands each file the names of the others, so `no-undef` catches misspelled cross-file names; `LINT0` fails if a top-level name is declared in two files.
+- **CI** `.github/workflows/test.yml`: all suites (`node tests/run-all.js`, Chromium via Playwright) on every pull request and push to `main`; actions pinned to commit SHAs, `contents: read` only.
+
+### Fixed
+- Seven lint findings: `prefer-const` (3), unnecessary regex escapes (2), lexical declaration in a `case` without block, unused `openSheet` in `app.js`. No behaviour change.
+
+---
+
 ## [2.1.3] — 2026-12-18 — Strict CSP enforced
 
 ### Changed

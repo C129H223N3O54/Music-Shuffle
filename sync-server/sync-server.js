@@ -365,7 +365,7 @@ async function verifySpotifyToken(token, client = '') {
 
 async function authenticate(req) {
   if (!AUTH_ENABLED) return ALLOW_OPEN ? { status: 200, user: null } : { status: 503, code: 'NO_ALLOWED_USERS' };
-  const m = /^Bearer\s+([A-Za-z0-9._~+\/=-]{20,2048})$/.exec(req.headers.authorization || '');
+  const m = /^Bearer\s+([A-Za-z0-9._~+/=-]{20,2048})$/.exec(req.headers.authorization || '');
   if (!m) return { status: 401 };
   return verifySpotifyToken(m[1], clientKey(req));
 }
