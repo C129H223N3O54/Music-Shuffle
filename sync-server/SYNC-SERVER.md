@@ -4,6 +4,8 @@ Der Sync-Server speichert deine Daten auf der NAS und synchronisiert sie zwische
 
 > **Installation und Updates:** siehe [DEPLOY.md](../DEPLOY.md) (git pull + Docker-Neubau auf der Synology).
 
+> **Code-Aufbau (v2.1.6):** `sync-server.js` verdrahtet nur. Infrastruktur in `lib/` (Konfiguration, Dateien, Prüfungen, HTTP, Anmeldung, Auslieferung, Routentabelle), Endpunkte in `routes/data.js` und `routes/playlist.js`, Fachmodule `spotify-grant.js`, `playlist-job.js`, `playlist-memory.js`, `playlist-schedule.js`, `remote-plays.js`.
+
 ---
 
 ## Endpunkte und Daten

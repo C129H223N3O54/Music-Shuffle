@@ -25,8 +25,10 @@ const SHARED_LOGIC = ['js/core.js', 'js/shuffle.js', 'js/playlist.js']; // reine
 const SANDBOX_ENV = ['localStorage', 'sessionStorage', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
   'AbortController', 'AbortSignal', 'URL', 'URLSearchParams', 'TextEncoder', 'TextDecoder', 'console', 'crypto', 'btoa', 'atob',
   'Sync'];
-const SERVER = ['sync-server/sync-server.js', 'sync-server/spotify-grant.js', 'sync-server/playlist-job.js',
-  '.github/scripts/release-notes.js'];
+// Alle Server-Module (v2.1.6: lib/, routes/) — neue Dateien sind automatisch dabei
+const listJs = dir => fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })
+  .flatMap(e => e.isDirectory() ? listJs(path.join(dir, e.name)) : e.name.endsWith('.js') ? [path.join(dir, e.name)] : []);
+const SERVER = [...listJs('sync-server'), '.github/scripts/release-notes.js'];
 const WORKER = ['service-worker.js'];
 
 // ── Top-Level-Namen der Browser-Skripte sammeln ─────────────────────────────
@@ -81,6 +83,15 @@ const RULES = {
     ],
   });
   const results = await eslint.lintFiles([...BROWSER, ...WORKER, ...SERVER]);
+
+  // Keine Code-Datei darf von .gitignore erfasst sein — sonst fehlt sie auf GitHub, in der CI und auf der
+  // NAS (v2.1.6: sync-server/lib/config.js fiel unter die Regel „config.js“ für die persönliche Konfiguration)
+  let ignored = [];
+  try {
+    ignored = require('child_process').execFileSync('git', ['check-ignore', '--no-index', ...BROWSER, ...WORKER, ...SERVER], { cwd: ROOT, encoding: 'utf8' })
+      .split('\n').filter(Boolean);
+  } catch (err) { if (err.status !== 1) ignored = [`git nicht verfügbar: ${err.message}`]; } // 1 = nichts ignoriert
+  check('LINT-GIT Keine Code-Datei wird von .gitignore ausgeschlossen', ignored.length === 0, ignored.join(', '));
 
   // Trennung Logik/Oberfläche (v2.1.5): Die Logik-Dateien sehen nur die Namen der Server-Dateien und der
   // Sandbox — ein Griff nach document, window oder einer Oberflächen-Funktion ist dann „undefined“.
