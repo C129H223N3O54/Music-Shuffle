@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.5] — 2026-12-18 — Maintainability 2/4: Logic and UI split
+
+### Changed
+- **Logic and UI separated.** The files the server runs in its sandbox now contain logic only:
+  - `js/shuffle.js` (446 → 183 lines): source selection, Smart Shuffle, Round Robin, song lock. Playing, queue, history, blacklist UI, playlist from history, error display → new **`js/queue.js`**.
+  - `js/playlist.js` (778 → 234 lines): build and save the playlist to go. Dialog, background chip, server job control, weekly mix, cover, "played on the go" import, browser run → new **`js/playlist-ui.js`**.
+  - `js/core.js`: `showToast`, `safeUrl`/`cssUrl`/`_validImageUrl` and the global image error listener → `js/ui.js`. `core.js` no longer touches the DOM when loaded.
+- The server sandbox no longer needs a fake `document` or `HTMLImageElement`.
+- Dependencies of the shared logic now only point downwards: `shuffle.js` uses `core.js` + `SpotifyAPI` (before: 14 names from 8 files incl. UI), `playlist.js` uses `core`, `shuffle`, `SpotifyAPI`, `I18N`.
+
+### Tests
+- `LINT-SERVER`: `core.js`, `shuffle.js`, `playlist.js` are linted against exactly what the sandbox provides — any use of `document`, `window` or a UI function fails (control check verified). Also checks that `SCRIPTS` in `playlist-job.js` matches.
+
+---
+
 ## [2.1.4] — 2026-12-18 — Maintainability 1/4: Checks
 
 First of four maintainability steps (checks → split logic/UI → split server → ES modules).

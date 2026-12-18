@@ -8,7 +8,7 @@
    Service-Worker-Cache nicht mehr manuell geleert werden.
    ═══════════════════════════════════════════════════════ */
 
-const CACHE_NAME = 'music-shuffle-v2.1.4';
+const CACHE_NAME = 'music-shuffle-v2.1.5';
 const STATIC_ASSETS = [
   '/music-shuffle/',
   '/music-shuffle/index.html',
@@ -18,8 +18,10 @@ const STATIC_ASSETS = [
   '/music-shuffle/js/sync.js',
   '/music-shuffle/js/player.js',
   '/music-shuffle/js/shuffle.js',
+  '/music-shuffle/js/queue.js',
   '/music-shuffle/js/lists.js',
   '/music-shuffle/js/playlist.js',
+  '/music-shuffle/js/playlist-ui.js',
   '/music-shuffle/js/ui.js',
   '/music-shuffle/js/changelog.js',
   '/music-shuffle/app.js',

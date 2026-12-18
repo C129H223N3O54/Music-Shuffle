@@ -4,7 +4,9 @@
  * Führt die Playlist-Erzeugung der App unverändert aus: i18n.js, spotify-api.js,
  * js/core.js, js/shuffle.js und js/playlist.js laufen in einer vm-Sandbox — dieselbe
  * Auswahl (Smart Shuffle/Round Robin, Song-Sperre, Artist-Abstand, Filter, Blacklist)
- * wie im Browser, kein doppelter Code. Unterschiede zum Browser:
+ * wie im Browser, kein doppelter Code. Seit v2.1.5 enthalten core/shuffle/playlist nur Logik
+ * (Oberfläche in js/queue.js, js/playlist-ui.js, js/ui.js) — die Sandbox braucht kein document mehr;
+ * tests/lint.test.js (LINT-SERVER) hält das so. Unterschiede zum Browser:
  *
  *  - fetch ist ersetzt: Spotify-Anfragen gehen echt raus, Node kann dabei Retry-After
  *    lesen (der Browser nicht, Spotify gibt den Header per CORS nicht frei). Sperren
@@ -241,11 +243,9 @@ function createPlaylistJobs({ file, webDir, grant, albumCache, trackCache, apiBa
     const ctx = {
       console: { log: quiet, info: quiet, debug: quiet, warn: (...a) => log.warn('[Job]', ...a), error: (...a) => log.error('[Job]', ...a) },
       localStorage: ls, sessionStorage: ls,
-      document: { addEventListener: quiet, removeEventListener: quiet, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], title: '' },
       navigator: { language: j.input.lang },
       location: { href: INTERNAL + '/', search: '', pathname: '/' },
       history: { replaceState: quiet },
-      HTMLImageElement: class {},
       setTimeout, clearTimeout, setInterval, clearInterval,
       AbortController, AbortSignal, URL, URLSearchParams, TextEncoder, TextDecoder, Response, Headers,
       crypto: globalThis.crypto, btoa, atob,

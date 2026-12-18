@@ -16,8 +16,15 @@ const { check, report } = require('./harness');
 const ROOT = path.join(__dirname, '..');
 
 // Reihenfolge wie in index.html
-const BROWSER = ['i18n.js', 'spotify-api.js', 'js/core.js', 'js/sync.js', 'js/player.js', 'js/shuffle.js',
-  'js/lists.js', 'js/playlist.js', 'js/ui.js', 'js/changelog.js', 'app.js'];
+const BROWSER = ['i18n.js', 'spotify-api.js', 'js/core.js', 'js/sync.js', 'js/player.js', 'js/shuffle.js', 'js/queue.js',
+  'js/lists.js', 'js/playlist.js', 'js/playlist-ui.js', 'js/ui.js', 'js/changelog.js', 'app.js'];
+// Laufen zusätzlich auf dem Server (vm-Sandbox in sync-server/playlist-job.js, Liste SCRIPTS dort)
+const SHARED_SERVICES = ['i18n.js', 'spotify-api.js'];       // Dienste: Ersatz für fetch/Speicher kommt vom Server
+const SHARED_LOGIC = ['js/core.js', 'js/shuffle.js', 'js/playlist.js']; // reine Logik: kein DOM, keine Oberfläche
+// Was die Sandbox bereitstellt — mehr dürfen die Logik-Dateien nicht voraussetzen
+const SANDBOX_ENV = ['localStorage', 'sessionStorage', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
+  'AbortController', 'AbortSignal', 'URL', 'URLSearchParams', 'TextEncoder', 'TextDecoder', 'console', 'crypto', 'btoa', 'atob',
+  'Sync'];
 const SERVER = ['sync-server/sync-server.js', 'sync-server/spotify-grant.js', 'sync-server/playlist-job.js',
   '.github/scripts/release-notes.js'];
 const WORKER = ['service-worker.js'];
@@ -74,6 +81,26 @@ const RULES = {
     ],
   });
   const results = await eslint.lintFiles([...BROWSER, ...WORKER, ...SERVER]);
+
+  // Trennung Logik/Oberfläche (v2.1.5): Die Logik-Dateien sehen nur die Namen der Server-Dateien und der
+  // Sandbox — ein Griff nach document, window oder einer Oberflächen-Funktion ist dann „undefined“.
+  const sharedNames = file => Object.fromEntries(Object.keys(owner)
+    .filter(n => owner[n] !== file && [...SHARED_SERVICES, ...SHARED_LOGIC].includes(owner[n])).map(n => [n, 'writable']));
+  const strict = new ESLint({
+    cwd: ROOT, overrideConfigFile: true,
+    overrideConfig: SHARED_LOGIC.map(f => ({ files: [f], languageOptions: { ecmaVersion: 'latest', sourceType: 'script',
+      globals: { ...Object.fromEntries(SANDBOX_ENV.map(n => [n, 'readonly'])), ...sharedNames(f) } },
+      rules: { 'no-undef': 'error' } })),
+  });
+  const jobSrc = fs.readFileSync(path.join(ROOT, 'sync-server', 'playlist-job.js'), 'utf8');
+  const sandboxScripts = JSON.parse((/const SCRIPTS\s*=\s*(\[[^\]]*\])/.exec(jobSrc)?.[1] || '[]').replace(/'/g, '"'));
+  check('LINT-SERVER Sandbox lädt genau die Server-Dateien (SCRIPTS in playlist-job.js)',
+    sandboxScripts.join() === [...SHARED_SERVICES, ...SHARED_LOGIC].join(), `SCRIPTS = ${sandboxScripts.join(', ')}`);
+  for (const r of await strict.lintFiles(SHARED_LOGIC)) {
+    const rel = path.relative(ROOT, r.filePath);
+    const msgs = r.messages.map(m => `${m.line}:${m.column} ${m.message}`);
+    check(`LINT-SERVER ${rel} nutzt nur Logik + Sandbox (kein DOM, keine Oberfläche)`, msgs.length === 0, msgs.slice(0, 15).join('\n        '));
+  }
   let total = 0;
   for (const r of results) {
     const rel = path.relative(ROOT, r.filePath);
