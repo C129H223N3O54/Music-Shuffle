@@ -84,6 +84,15 @@ const RULES = {
   });
   const results = await eslint.lintFiles([...BROWSER, ...WORKER, ...SERVER]);
 
+  // Keine Code-Datei darf von .gitignore erfasst sein — sonst fehlt sie auf GitHub, in der CI und auf der
+  // NAS (v2.1.6: sync-server/lib/config.js fiel unter die Regel „config.js“ für die persönliche Konfiguration)
+  let ignored = [];
+  try {
+    ignored = require('child_process').execFileSync('git', ['check-ignore', '--no-index', ...BROWSER, ...WORKER, ...SERVER], { cwd: ROOT, encoding: 'utf8' })
+      .split('\n').filter(Boolean);
+  } catch (err) { if (err.status !== 1) ignored = [`git nicht verfügbar: ${err.message}`]; } // 1 = nichts ignoriert
+  check('LINT-GIT Keine Code-Datei wird von .gitignore ausgeschlossen', ignored.length === 0, ignored.join(', '));
+
   // Trennung Logik/Oberfläche (v2.1.5): Die Logik-Dateien sehen nur die Namen der Server-Dateien und der
   // Sandbox — ein Griff nach document, window oder einer Oberflächen-Funktion ist dann „undefined“.
   const sharedNames = file => Object.fromEntries(Object.keys(owner)

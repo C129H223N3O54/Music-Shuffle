@@ -38,7 +38,7 @@
 'use strict';
 
 // Aufbau (v2.1.6, vorher eine 730-Zeilen-Datei):
-//   lib/config.js        Umgebungsvariablen → Konfiguration
+//   lib/settings.js        Umgebungsvariablen → Konfiguration
 //   lib/json-file.js     JSON lesen / atomar schreiben     lib/data-files.js  Listen, Stats, Blacklist, Sperre
 //   lib/cache-store.js   Album-/Songlisten-Cache          lib/validate.js    Prüf-Funktionen
 //   lib/http.js          Header, CORS, JSON, Body          lib/auth.js        Anmeldung über Spotify
@@ -51,7 +51,7 @@
 const http = require('http');
 const path = require('path');
 const fs = require('fs');
-const { loadConfig } = require('./lib/config');
+const { loadConfig } = require('./lib/settings');
 const { createDataFiles } = require('./lib/data-files');
 const { slimAlbum, slimTrack, createCacheStore } = require('./lib/cache-store');
 const { SECURITY_HEADERS, createHttp } = require('./lib/http');
