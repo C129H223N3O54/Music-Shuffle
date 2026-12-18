@@ -14,6 +14,7 @@ First of four maintainability steps (checks → split logic/UI → split server 
 ### Added
 - **Lint suite** `tests/lint.test.js` (ESLint 9, `eslint:recommended` + security and error-prone rules: `no-eval`, `no-implied-eval`, `no-new-func`, `eqeqeq` smart, `no-var`, `prefer-const`, …). For the classic browser scripts it collects all top-level names and hands each file the names of the others, so `no-undef` catches misspelled cross-file names; `LINT0` fails if a top-level name is declared in two files.
 - **CI** `.github/workflows/test.yml`: all suites (`node tests/run-all.js`, Chromium via Playwright) on every pull request and push to `main`; actions pinned to commit SHAs, `contents: read` only.
+- `tests/package-lock.json` is now committed (reproducible `npm ci`); `actions/checkout` v5.1.0 / `actions/setup-node` v5.0.0 (Node 24) in both workflows.
 
 ### Fixed
 - Seven lint findings: `prefer-const` (3), unnecessary regex escapes (2), lexical declaration in a `case` without block, unused `openSheet` in `app.js`. No behaviour change.
