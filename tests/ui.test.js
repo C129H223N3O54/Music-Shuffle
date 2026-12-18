@@ -906,8 +906,8 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     await context.close();
   }
 
-  // U45 Strenge CSP (v2.1.2, Report-Only-Header des Servers): App + gerenderte Vorlagen ohne einen einzigen Verstoß
-  //     (keine Inline-Styles mehr, nur erlaubte Verbindungen); die durchgesetzte CSP aus index.html gilt weiter
+  // U45 Strenge CSP (v2.1.3 durchgesetzt vom Server): App + gerenderte Vorlagen ohne einen einzigen Verstoß
+  //     (keine Inline-Styles, nur erlaubte Verbindungen); eingeschleustes Inline-Style wird blockiert
   {
     const D2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-ui-csp-'));
     const P2 = SYNC_PORT + 7;
@@ -923,7 +923,8 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     await pg.addInitScript(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(`${e.disposition} ${e.effectiveDirective} ${e.blockedURI} ${e.sample || ''}`.trim())); });
     await pg.route('https://**', r => r.abort());
     const resp = await pg.goto(`http://127.0.0.1:${P2}/music-shuffle/`);
-    const header = resp.headers()['content-security-policy-report-only'] || '';
+    const header = resp.headers()['content-security-policy'] || '';
+    const reportOnly = resp.headers()['content-security-policy-report-only'] || '';
     await pg.waitForTimeout(800);
     await pg.evaluate(async () => {
       const tryIt = f => { try { f(); } catch (e) { window.__csp.push('Testfehler ' + e.message); } };
@@ -938,15 +939,16 @@ async function setupPage(context, { preloadAuth = true } = {}) {
     const v = await pg.evaluate(() => window.__csp);
     const bar = await pg.evaluate(() => document.querySelector('#stats-top-songs .stat-bar-fill')?.style.width);
     // Gegenprobe: ein eingeschleustes style-Attribut muss als Verstoß auffallen
-    await pg.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<p style="color:red">x</p>'));
+    await pg.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<p id="__red" style="color:rgb(255, 0, 0)">x</p>'));
     await pg.waitForTimeout(300);
-    const control = await pg.evaluate(() => window.__csp.filter(x => /style-src/.test(x)).length);
+    const control = await pg.evaluate(() => window.__csp.filter(x => /^enforce style-src/.test(x)).length);
+    const red = await pg.evaluate(() => getComputedStyle(document.getElementById('__red')).color);
     await ctx2.close();
     s2.kill('SIGTERM'); await new Promise(r => s2.on('exit', r));
     fs.rmSync(D2, { recursive: true, force: true });
-    check('U45 Strenge CSP (Report-Only): kein Verstoß bei App-Start und Vorlagen, Sync-Adresse aus config.js erlaubt, Balken per CSSOM',
-      /style-src 'self'(;|$)/.test(header) && header.includes(`http://127.0.0.1:${P2}`) && v.length === 0 && bar === '100%' && control === 1,
-      `Verstöße ${v.length}: ${v.slice(0, 5).join(' | ')}; Gegenprobe erkannt ${control}; Balken ${bar}; Header „${header.slice(0, 120)}…"`);
+    check('U45 Strenge CSP durchgesetzt: kein Verstoß bei App-Start und Vorlagen, Sync-Adresse aus config.js erlaubt, Balken per CSSOM, Inline-Style blockiert',
+      /style-src 'self';/.test(header) && /frame-ancestors 'none'/.test(header) && !reportOnly && header.includes(`http://127.0.0.1:${P2}`) && v.length === 0 && bar === '100%' && control === 1 && red !== 'rgb(255, 0, 0)',
+      `Verstöße ${v.length}: ${v.slice(0, 5).join(' | ')}; Gegenprobe blockiert ${control} (Farbe ${red}); Report-Only „${reportOnly}"; Balken ${bar}; Header „${header.slice(0, 120)}…"`);
   }
 
   await browser.close(); web.close();

@@ -256,7 +256,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const h = (r, k) => r.headers.get(k) || '';
     check('S15 Header: API CSP default-src none + frame-ancestors, App frame-ancestors none, HSTS, Permissions-Policy',
       /default-src 'none'/.test(h(api, 'content-security-policy')) && /frame-ancestors 'none'/.test(h(api, 'content-security-policy')) && /max-age=\d+/.test(h(api, 'strict-transport-security'))
-        && /frame-ancestors 'none'/.test(h(app, 'content-security-policy')) && /camera=\(\)/.test(h(app, 'permissions-policy')) && /max-age/.test(h(app, 'strict-transport-security')),
+        && /frame-ancestors 'none'/.test(h(app, 'content-security-policy')) && /style-src 'self';/.test(h(app, 'content-security-policy')) && !h(app, 'content-security-policy-report-only') && /camera=\(\)/.test(h(app, 'permissions-policy')) && /max-age/.test(h(app, 'strict-transport-security')),
       `API CSP „${h(api, 'content-security-policy')}", HSTS „${h(api, 'strict-transport-security')}"; App CSP „${h(app, 'content-security-policy')}", PP „${h(app, 'permissions-policy')}"`);
   }
 
@@ -289,6 +289,22 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('S17 Ohne ALLOWED_USERS: Lesen/Schreiben → 503 NO_ALLOWED_USERS, Health meldet auth „missing"',
       r.status === 503 && r.json?.code === 'NO_ALLOWED_USERS' && w.status === 503 && h.json.auth === 'missing' && h.json.lists === undefined,
       `GET ${r.status} ${r.json?.code}, POST ${w.status}, Health ${JSON.stringify(h.json)}`);
+  }
+  // S18 Strenge CSP (v2.1.3): index.html bekommt sie durchgesetzt; Notschalter CSP_REPORT_ONLY=1 → nur melden
+  {
+    const DIR4 = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-sync-csp-'));
+    const PORT4 = PORT + 4, BASE4 = `http://127.0.0.1:${PORT4}`;
+    const s4 = await start({ CSP_REPORT_ONLY: '1', WEB_DIR: path.join(__dirname, '..'), DATA_DIR: DIR4, CONFIG_FILE: path.join(DIR4, 'config.js') }, PORT4, DIR4);
+    const r4 = await fetch(BASE4 + '/music-shuffle/');
+    const js4 = await fetch(BASE4 + '/music-shuffle/app.js');
+    const st4 = [r4.status, js4.status].join('/');
+    s4.kill('SIGTERM'); await new Promise(x => s4.on('exit', x));
+    fs.rmSync(DIR4, { recursive: true, force: true });
+    const h = (r, k) => r.headers.get(k) || '';
+    check('S18 Notschalter CSP_REPORT_ONLY=1: strenge CSP nur gemeldet, Grund-Header bleibt, JS-Dateien ohne die Seiten-CSP',
+      /style-src 'self';/.test(h(r4, 'content-security-policy-report-only')) && !/style-src/.test(h(r4, 'content-security-policy')) && /frame-ancestors 'none'/.test(h(r4, 'content-security-policy'))
+        && !h(js4, 'content-security-policy-report-only') && !/style-src/.test(h(js4, 'content-security-policy')) && st4 === '200/200',
+      `Status ${st4}, Notschalter: Report-Only „${h(r4, 'content-security-policy-report-only').slice(0, 40)}…", CSP „${h(r4, 'content-security-policy')}"`);
   }
   fs.rmSync(DIR2, { recursive: true, force: true });
   fs.rmSync(DIR, { recursive: true, force: true });

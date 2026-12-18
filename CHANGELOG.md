@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.3] — 2026-12-18 — Strict CSP enforced
+
+### Changed
+- **Strict CSP enforced** — the server now sends `strictCsp()` as `Content-Security-Policy` with `index.html` (v2.1.2: report-only). Trial in real use: no violations while playing; a network capture showed the page itself only talks to its own server, `api.spotify.com`, `i.scdn.co` (images) and `sdk.scdn.co` — audio, licence and dealer traffic runs inside the Spotify player iframe under its own CSP. The base CSP in `index.html` stays; both apply.
+- **Kill switch** `CSP_REPORT_ONLY=1` (`data/.env`): back to report-only without a code change.
+
+### Tests
+- `U45` now checks the enforced header and that an injected inline style is blocked; `S15` checks the strict page CSP; `S18` kill switch.
+
+---
+
 ## [2.1.2] — 2026-12-17 — Stricter CSP (trial)
 
 ### Changed
