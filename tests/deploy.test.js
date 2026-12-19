@@ -103,8 +103,8 @@ let HEALTH_URL;
   fs.writeFileSync(path.join(WORK, 'README.md'), 'v3\n');
   git(WORK, 'commit', '-q', '-am', 'Version drei'); git(WORK, 'push', '-q', 'origin', 'main');
   r = run([], { USE_DOCKER_GIT: '1' });
-  check('D5 Ohne git: docker run --rm -v …:/git -w /git alpine/git -c safe.directory=* pull --ff-only',
-    r.code === 0 && /git: alpine\/git/.test(r.out) && /run --rm -v .*:\/git -w \/git alpine\/git -c safe.directory=\* pull --ff-only/.test(r.docker)
+  check('D5 Ohne git: docker run --rm --name music-shuffle-git -v …:/git -w /git alpine/git -c safe.directory=* pull --ff-only (Rest vorher entfernt)',
+    r.code === 0 && /git: alpine\/git/.test(r.out) && /run --rm --name music-shuffle-git -v .*:\/git -w \/git alpine\/git -c safe.directory=\* pull --ff-only/.test(r.docker) && /rm -f music-shuffle-git/.test(r.docker)
       && fs.readFileSync(path.join(NAS, 'README.md'), 'utf8') === 'v3\n' && /up -d --build/.test(r.docker));
 
   // D6 — lokale Änderung blockiert Fast-Forward → klarer Fehler, kein Build

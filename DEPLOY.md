@@ -92,15 +92,15 @@ cp /volume1/web/music-shuffle/config.js /volume1/docker/music-shuffle/data/confi
 ```
 
 ```
-sed -i "s#https://sync.jem.rocks:9443#https://shuffle.jem.rocks:8443#" /volume1/docker/music-shuffle/data/config.js && grep syncUrl /volume1/docker/music-shuffle/data/config.js
+sed -i "s#https://sync.jem.rocks:9443#https://shuffle.jem.rocks#" /volume1/docker/music-shuffle/data/config.js && grep syncUrl /volume1/docker/music-shuffle/data/config.js
 ```
 
-Erwartet: `syncUrl: 'https://shuffle.jem.rocks:8443'`
+Erwartet: `syncUrl: 'https://shuffle.jem.rocks'`
 
 **6. Zugriff auf den Sync-Server festlegen:**
 
 ```
-printf 'ALLOWED_USERS=kampfmade\nALLOWED_ORIGINS=https://shuffle.jem.rocks:8443\n' > /volume1/docker/music-shuffle/data/.env
+printf 'ALLOWED_USERS=kampfmade\nALLOWED_ORIGINS=https://shuffle.jem.rocks\n' > /volume1/docker/music-shuffle/data/.env
 ```
 
 **7. Erster Start** (baut den Container, auch ohne neuen Commit):
@@ -124,12 +124,12 @@ Erwartet: `HTTP/1.1 200 OK`.
 1. Läuft `shuffle.jem.rocks:8443` bisher über ein **Web-Station-Portal**: Web Station → Web-Portal → das Portal für Music Shuffle löschen (sonst ist Host + Port doppelt belegt).
 2. Systemsteuerung → Anmeldeportal → Erweitert → **Reverse Proxy** → Erstellen:
    - Name: `Music Shuffle`
-   - Quelle: Protokoll `HTTPS`, Hostname `shuffle.jem.rocks`, Port `8443`
+   - Quelle: Protokoll `HTTPS`, Hostname `shuffle.jem.rocks`, Port `443`
    - Ziel: Protokoll `HTTP`, Hostname `localhost`, Port `3001`
-3. Systemsteuerung → Sicherheit → Zertifikat → **Einstellungen**: dem neuen Eintrag `shuffle.jem.rocks:8443` das passende Zertifikat zuweisen.
+3. Systemsteuerung → Sicherheit → Zertifikat → **Einstellungen**: dem neuen Eintrag `shuffle.jem.rocks` das passende Zertifikat zuweisen.
 4. Einen alten Eintrag für eine eigene Sync-Adresse (z.B. `sync.jem.rocks:9443`) löschen — erst **nachdem** `syncUrl` in `data/config.js` auf die App-Adresse zeigt (Schritt 5).
 
-Die Adresse der App bleibt `https://shuffle.jem.rocks:8443/music-shuffle/` — die Redirect-URI im Spotify-Dashboard muss **nicht** geändert werden.
+Redirect-URI im Spotify-Dashboard: `https://shuffle.jem.rocks/music-shuffle/` (siehe „Adresse der App ändern“).
 
 **10. Im Browser testen** (Strg+F5, Sync-Symbol muss grün sein), dann den alten Web-Ordner wegräumen:
 
@@ -150,7 +150,7 @@ Beispiel 19.12.2026: `https://shuffle.jem.rocks:8443` → `https://shuffle.jem.r
 1. **Reverse Proxy** (DSM): neue Quelle → `localhost:3001`, Zertifikat zuweisen.
 2. **Spotify Developer Dashboard** → App → Settings → **Redirect URIs**: neue Adresse `https://…/music-shuffle/` hinzufügen (die alte stehen lassen, solange beide genutzt werden). Ohne diesen Eintrag scheitert der Login mit „INVALID_CLIENT: Invalid redirect URI“.
 3. **`data/config.js`**: `redirectUri` und `syncUrl` auf die neue Adresse. Wird ohne Neustart gelesen.
-4. **`data/.env`**: `ALLOWED_ORIGINS` auf die neue Adresse (Übergang: beide, kommagetrennt). Wird nur beim Erzeugen des Containers gelesen → `sh /volume1/docker/music-shuffle/deploy/update.sh --force`
+4. **`data/.env`**: `ALLOWED_ORIGINS` auf die neue Adresse (für eine Übergangszeit beide, kommagetrennt). Wird nur beim Erzeugen des Containers gelesen → `sh /volume1/docker/music-shuffle/deploy/update.sh --force`
 5. **Geräte:** Die App unter der neuen Adresse einmal neu anmelden; installierte PWA (Handy/Tablet) neu hinzufügen — Speicher und Anmeldung hängen an der Adresse. Listen, Statistik usw. kommen vom Server, der Server-Zugang („Server verbinden“) bleibt gültig.
 
 ## Automatische Updates (Aufgabenplaner)
@@ -222,6 +222,7 @@ docker run --rm -v /volume1/docker/music-shuffle:/git -w /git alpine/git -c safe
 | `env file …/data/.env not found` | `.env` fehlt | `update.sh` legt sie aus `deploy/env.example` an, oder Schritt 6 oben |
 | `port is already allocated` / `Bind for 127.0.0.1:3001 failed` | Alter Container `artist-shuffle-sync` läuft noch | `docker ps` → `docker stop artist-shuffle-sync && docker rm artist-shuffle-sync` |
 | `Permission denied` beim Speichern (Server-Log) | `data/` gehört nicht User 1000 | `chown -R 1000:1000 /volume1/docker/music-shuffle/data` (macht `update.sh` bei jedem Lauf) |
+| Mail „Container music-shuffle-git … wurde unerwartet beendet“ | Wegwerf-Container von `update.sh` für git (die NAS hat kein git); beendet sich nach jedem Schritt | Normal, nichts tun. Vor dem Umbau hießen diese Container zufällig (z.B. `inspiring_meninsky`) |
 | `$'\r': command not found` / `bad interpreter` | Skript mit Windows-Zeilenenden | Kommt durch `.gitattributes` nicht mehr vor; Notlösung: `sed -i 's/\r$//' /volume1/docker/music-shuffle/deploy/update.sh` |
 | 502 Bad Gateway | Container läuft nicht oder Reverse-Proxy-Ziel falsch | `docker ps --filter name=music-shuffle`, `docker logs music-shuffle`; Ziel muss `http://localhost:3001` sein |
 | Falsches Zertifikat / Browser-Warnung | Neuem Reverse-Proxy-Eintrag kein Zertifikat zugewiesen | Systemsteuerung → Sicherheit → Zertifikat → Einstellungen |

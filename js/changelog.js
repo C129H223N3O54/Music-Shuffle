@@ -7,6 +7,17 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 export const CHANGELOG = [
   {
+    version: '2.2.1',
+    date: '2026-12-19',
+    label: { de: 'Neue Adresse, Update-Skript', en: 'New address, update script' },
+    changed: {
+      de: ['Die App läuft jetzt unter https://shuffle.jem.rocks/music-shuffle/ (ohne Port). Anleitung zum Wechsel der Adresse in DEPLOY.md',
+           'Update-Skript: Der kurzlebige Hilfs-Container für git heißt jetzt „music-shuffle-git“ statt eines Zufallsnamens — Meldungen des Container Managers sind so zuzuordnen'],
+      en: ['The app now runs at https://shuffle.jem.rocks/music-shuffle/ (no port). Guide for changing the address in DEPLOY.md',
+           'Update script: the short-lived git helper container is now called "music-shuffle-git" instead of a random name — Container Manager notifications can be told apart'],
+    },
+  },
+  {
     version: '2.2.0',
     date: '2026-12-18',
     label: { de: 'Wartbarkeit 4/4: ES-Module', en: 'Maintainability 4/4: ES modules' },

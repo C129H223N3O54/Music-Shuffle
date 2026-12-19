@@ -8,7 +8,7 @@
    Service-Worker-Cache nicht mehr manuell geleert werden.
    ═══════════════════════════════════════════════════════ */
 
-const CACHE_NAME = 'music-shuffle-v2.2.0';
+const CACHE_NAME = 'music-shuffle-v2.2.1';
 const STATIC_ASSETS = [
   '/music-shuffle/',
   '/music-shuffle/index.html',

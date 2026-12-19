@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.2.1] — 2026-12-19 — New address, update script
+
+### Changed
+- **New address:** the app and sync API run at `https://shuffle.jem.rocks/music-shuffle/` (port 443, no longer `:8443`). `DEPLOY.md` has a new section "Adresse der App ändern" (Spotify redirect URI, `data/config.js`, `data/.env` + recreate the container, devices).
+- **`deploy/update.sh`:** the throw-away `alpine/git` container is named `music-shuffle-git` instead of a random Docker name, so Container Manager "stopped unexpectedly" notifications are recognisable. A leftover from an aborted run is removed first.
+
+---
+
 ## [2.2.0] — 2026-12-18 — Maintainability 4/4: ES modules
 
 Last of four maintainability steps (checks → logic/UI split → server split → ES modules).
