@@ -14,8 +14,8 @@ Updates laufen ohne Hochladen: Der Code liegt auf GitHub, die Synology holt ihn 
 | Pfad auf der NAS | `/volume1/docker/music-shuffle` |
 | Container | `music-shuffle` (Compose-Projekt `music-shuffle`, `restart: unless-stopped`) |
 | Port | `127.0.0.1:3001` — wie bisher, nur lokal; von außen über den Synology-Reverse-Proxy |
-| App | `https://shuffle.jem.rocks:8443/music-shuffle/` (Web-App wird jetzt vom Container ausgeliefert) |
-| Sync-API | `https://shuffle.jem.rocks:8443/api/…` — gleicher Container, gleiche Adresse wie die App |
+| App | `https://shuffle.jem.rocks/music-shuffle/` (Web-App wird vom Container ausgeliefert; bis 18.12.2026 mit Port `:8443`) |
+| Sync-API | `https://shuffle.jem.rocks/api/…` — gleicher Container, gleiche Adresse wie die App |
 | Update | `sh /volume1/docker/music-shuffle/deploy/update.sh` (Aufgabenplaner, siehe unten) |
 
 **Ein Container für alles:** Web-App (`/music-shuffle/`) und Sync-Server (`/api/…`) laufen zusammen. Ein Neubau aktualisiert beide — du musst nichts mehr in die Web Station hochladen.
@@ -142,6 +142,16 @@ mv /volume1/web/music-shuffle /volume1/web/music-shuffle.alt
 Läuft alles eine Woche sauber, können `/volume1/docker/artist-shuffle-sync.alt` und `/volume1/web/music-shuffle.alt` gelöscht werden.
 
 ---
+
+## Adresse der App ändern
+
+Beispiel 19.12.2026: `https://shuffle.jem.rocks:8443` → `https://shuffle.jem.rocks`.
+
+1. **Reverse Proxy** (DSM): neue Quelle → `localhost:3001`, Zertifikat zuweisen.
+2. **Spotify Developer Dashboard** → App → Settings → **Redirect URIs**: neue Adresse `https://…/music-shuffle/` hinzufügen (die alte stehen lassen, solange beide genutzt werden). Ohne diesen Eintrag scheitert der Login mit „INVALID_CLIENT: Invalid redirect URI“.
+3. **`data/config.js`**: `redirectUri` und `syncUrl` auf die neue Adresse. Wird ohne Neustart gelesen.
+4. **`data/.env`**: `ALLOWED_ORIGINS` auf die neue Adresse (Übergang: beide, kommagetrennt). Wird nur beim Erzeugen des Containers gelesen → `sh /volume1/docker/music-shuffle/deploy/update.sh --force`
+5. **Geräte:** Die App unter der neuen Adresse einmal neu anmelden; installierte PWA (Handy/Tablet) neu hinzufügen — Speicher und Anmeldung hängen an der Adresse. Listen, Statistik usw. kommen vom Server, der Server-Zugang („Server verbinden“) bleibt gültig.
 
 ## Automatische Updates (Aufgabenplaner)
 
