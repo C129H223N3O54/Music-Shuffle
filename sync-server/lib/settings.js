@@ -14,7 +14,7 @@ function loadConfig(env = process.env) {
   // Web-App (optional): Ordner mit index.html, js/, icons/ … — im Container /app/web
   const webDir = env.WEB_DIR ? path.resolve(env.WEB_DIR) : null;
   // ALLOWED_USERS:   Spotify-User-IDs, kommagetrennt (z.B. "kampfmade")
-  // ALLOWED_ORIGINS: erlaubte App-Adressen für CORS, kommagetrennt (z.B. "https://shuffle.jem.rocks:8443") — Standard "*"
+  // ALLOWED_ORIGINS: erlaubte App-Adressen für CORS, kommagetrennt (z.B. "https://shuffle.jem.rocks") — Standard "*"
   const allowedUsers = (env.ALLOWED_USERS || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
 
   return Object.freeze({

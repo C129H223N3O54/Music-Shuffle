@@ -42,6 +42,6 @@ In der Claude-Sitzung ist der Chromium-Download gesperrt → `CHROMIUM_PATH=/usr
 
 ## Deployment (NAS) — siehe `DEPLOY.md`
 - Pfad `/volume1/docker/music-shuffle` (git-Klon), Update: `sh deploy/update.sh` (Aufgabenplaner „Music Shuffle Update“, root). Kein git auf der NAS → `alpine/git`-Container.
-- App: `https://shuffle.jem.rocks:8443/music-shuffle/`, Sync-API unter derselben Adresse (`/api/…`, `syncUrl` = App-Adresse) → Reverse Proxy auf `localhost:3001`. Die frühere Subdomain `sync.jem.rocks` gibt es nicht mehr.
-- `data/.env`: `ALLOWED_USERS=kampfmade`, `ALLOWED_ORIGINS=https://shuffle.jem.rocks:8443`.
+- App: `https://shuffle.jem.rocks/music-shuffle/` (seit 19.12.2026 ohne Port; vorher `:8443`), Sync-API unter derselben Adresse (`/api/…`, `syncUrl` = App-Adresse) → Reverse Proxy auf `localhost:3001`. Die frühere Subdomain `sync.jem.rocks` gibt es nicht mehr.
+- `data/.env`: `ALLOWED_USERS=kampfmade`, `ALLOWED_ORIGINS=https://shuffle.jem.rocks` (in der Übergangszeit zusätzlich `,https://shuffle.jem.rocks:8443`). `data/config.js`: `redirectUri: 'https://shuffle.jem.rocks/music-shuffle/'`, `syncUrl: 'https://shuffle.jem.rocks'`.
 - SSH-Befehle für JEM immer in EINER Zeile (keine `\`-Umbrüche).
