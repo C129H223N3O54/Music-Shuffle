@@ -222,6 +222,7 @@ docker run --rm -v /volume1/docker/music-shuffle:/git -w /git alpine/git -c safe
 | `env file …/data/.env not found` | `.env` fehlt | `update.sh` legt sie aus `deploy/env.example` an, oder Schritt 6 oben |
 | `port is already allocated` / `Bind for 127.0.0.1:3001 failed` | Alter Container `artist-shuffle-sync` läuft noch | `docker ps` → `docker stop artist-shuffle-sync && docker rm artist-shuffle-sync` |
 | `Permission denied` beim Speichern (Server-Log) | `data/` gehört nicht User 1000 | `chown -R 1000:1000 /volume1/docker/music-shuffle/data` (macht `update.sh` bei jedem Lauf) |
+| Mail „Container music-shuffle-git … wurde unerwartet beendet“ | Wegwerf-Container von `update.sh` für git (die NAS hat kein git); beendet sich nach jedem Schritt | Normal, nichts tun. Vor dem Umbau hießen diese Container zufällig (z.B. `inspiring_meninsky`) |
 | `$'\r': command not found` / `bad interpreter` | Skript mit Windows-Zeilenenden | Kommt durch `.gitattributes` nicht mehr vor; Notlösung: `sed -i 's/\r$//' /volume1/docker/music-shuffle/deploy/update.sh` |
 | 502 Bad Gateway | Container läuft nicht oder Reverse-Proxy-Ziel falsch | `docker ps --filter name=music-shuffle`, `docker logs music-shuffle`; Ziel muss `http://localhost:3001` sein |
 | Falsches Zertifikat / Browser-Warnung | Neuem Reverse-Proxy-Eintrag kein Zertifikat zugewiesen | Systemsteuerung → Sicherheit → Zertifikat → Einstellungen |

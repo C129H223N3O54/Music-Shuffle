@@ -59,7 +59,12 @@ if [ "${USE_DOCKER_GIT:-0}" != "1" ] && command -v git >/dev/null 2>&1; then
 else
   command -v docker >/dev/null 2>&1 || fail "weder git noch docker gefunden"
   GIT_MODE="alpine/git (Docker)"
-  g() { docker run --rm -v "$DIR":/git -w /git alpine/git -c safe.directory='*' "$@"; }
+  # fester Name, damit Meldungen des Container Managers („… wurde beendet“) zuzuordnen sind;
+  # ein Rest eines abgebrochenen Laufs wird vorher entfernt
+  g() {
+    docker rm -f music-shuffle-git >/dev/null 2>&1 || true
+    docker run --rm --name music-shuffle-git -v "$DIR":/git -w /git alpine/git -c safe.directory='*' "$@"
+  }
 fi
 
 [ -d "$DIR/.git" ] || fail "$DIR ist kein Git-Repository (siehe DEPLOY.md, Schritt „Klonen“)"
