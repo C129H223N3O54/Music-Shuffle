@@ -9,7 +9,7 @@ try { require.resolve('eslint'); } catch { hasEslint = false; }
 let hasPlaywright = true;
 try { require.resolve('playwright'); } catch { try { require.resolve('/opt/npm-tools/node_modules/playwright'); } catch { hasPlaywright = false; } }
 
-const suites = [...(hasEslint ? ['lint.test.js'] : []), 'logic.test.js', 'sync-server.test.js', 'server-playlist.test.js', 'deploy.test.js', ...(hasPlaywright ? ['ui.test.js', 'fairness.test.js'] : [])];
+const suites = [...(hasEslint ? ['lint.test.js'] : []), 'logic.test.js', 'sync-server.test.js', 'server-playlist.test.js', 'festival.test.js', 'deploy.test.js', ...(hasPlaywright ? ['ui.test.js', 'fairness.test.js'] : [])];
 let failed = 0;
 for (const s of suites) {
   const r = spawnSync(process.execPath, [path.join(__dirname, s)], { stdio: 'inherit' });

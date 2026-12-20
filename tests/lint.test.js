@@ -20,7 +20,7 @@ const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 
 // Alle Browser-Module (index.html lädt app.js, der Rest kommt per import)
 const BROWSER = ['i18n.js', 'spotify-api.js', 'js/core.js', 'js/sync.js', 'js/player.js', 'js/shuffle.js', 'js/queue.js',
-  'js/lists.js', 'js/playlist.js', 'js/playlist-ui.js', 'js/ui.js', 'js/changelog.js', 'js/test-hooks.js', 'app.js'];
+  'js/lists.js', 'js/playlist.js', 'js/playlist-ui.js', 'js/ui.js', 'js/changelog.js', 'js/festival.js', 'js/test-hooks.js', 'app.js'];
 // Laufen zusätzlich auf dem Server (vm-Sandbox in sync-server/playlist-job.js, Liste SCRIPTS dort)
 const SHARED_SERVICES = ['i18n.js', 'spotify-api.js'];       // Dienste: Ersatz für fetch/Speicher kommt vom Server
 const SHARED_LOGIC = ['js/core.js', 'js/shuffle.js', 'js/playlist.js']; // reine Logik: kein DOM, keine Oberfläche

@@ -33,6 +33,7 @@ function loadConfig(env = process.env) {
       memory:    file('MEMORY_FILE',    'playlist-memory.json'),
       schedule:  file('SCHEDULE_FILE',  'playlist-schedule.json'),
       remote:    file('REMOTE_FILE',    'remote-plays.json'),
+      festivals: file('FESTIVAL_FILE',  'festivals.json'),
     }),
     testHooks: env.TEST_HOOKS === '1', // nur Tests: Zeitplan/Abfrage sofort auslösen
     webDir,

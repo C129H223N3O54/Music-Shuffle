@@ -8,7 +8,7 @@ import { Sync } from './sync.js';
 
 
 // ── VERSION ───────────────────────────────────────────────────────────────────
-export const APP_VERSION = '2.2.1';
+export const APP_VERSION = '2.3.0';
 
 // ── STATE ─────────────────────────────────────────────────────────────────────
 export const State = {
@@ -127,6 +127,7 @@ export function normalizeList(l) {
       id: a.id, name: _str(a.name), images: _images(a.images),
       genres: (Array.isArray(a.genres) ? a.genres : []).map(g => _str(g, 60)).slice(0, 10),
       uri: `spotify:artist:${a.id}`, ...(a.favorite ? { favorite: true } : {}),
+      ...(Number.isFinite(a.addedAt) && a.addedAt > 0 ? { addedAt: a.addedAt } : {}), // von der Festival-Liste ergänzt (v2.3.0)
     })),
     albums: (Array.isArray(l.albums) ? l.albums : []).filter(a => a && isSpotifyId(a.id)).map(a => ({
       id: a.id, name: _str(a.name), artistId: isSpotifyId(a.artistId) ? a.artistId : undefined,
@@ -140,7 +141,14 @@ export function normalizeList(l) {
     // Nummer im Namen der verknüpften Playlist („… (2)") und höchste bisher vergebene (v1.11.0)
     ...(_playlistNo(l.playlistNo) > 1 ? { playlistNo: _playlistNo(l.playlistNo) } : {}),
     ...(_playlistNo(l.playlistSeq) > 1 ? { playlistSeq: _playlistNo(l.playlistSeq) } : {}),
+    // Festival-Liste (v2.3.0): Quelle + Ausgabe; removed = vom Nutzer entfernte Bands (kommen nicht wieder)
+    ...(_festival(l.festival) ? { festival: _festival(l.festival) } : {}),
   };
+}
+
+function _festival(f) {
+  if (!f || typeof f !== 'object' || typeof f.source !== 'string' || !/^[a-z]{1,20}$/.test(f.source) || !Number.isInteger(f.uid)) return null;
+  return { source: f.source, uid: f.uid, removed: (Array.isArray(f.removed) ? f.removed : []).filter(isSpotifyId).slice(0, 2000) };
 }
 
 function _playlistNo(n) { return Number.isInteger(n) && n >= 1 && n <= 9999 ? n : 0; }

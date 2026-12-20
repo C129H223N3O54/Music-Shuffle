@@ -65,6 +65,8 @@ const { createPlaylistJobs } = require('./playlist-job');
 const { createPlaylistMemory } = require('./playlist-memory');
 const { createPlaylistSchedule } = require('./playlist-schedule');
 const { createRemotePlays } = require('./remote-plays');
+const { createFestivals } = require('./festival-lineup');
+const { registerFestivalRoutes } = require('./routes/festival');
 
 const config = loadConfig();
 const files = createDataFiles(config.files);
@@ -112,6 +114,8 @@ const schedule = createPlaylistSchedule({
   },
 });
 // Unterwegs gehört (v2.0.0): zuletzt gehörte Songs aus den Playlists für unterwegs
+const festivals = createFestivals({ file: config.files.festivals, loadData: files.loadData, saveData: files.saveData,
+  ...(config.testHooks ? { forceFloorMs: 0 } : {}) }); // Tests: „Jetzt prüfen" ohne 10-min-Sperre
 const remotePlays = createRemotePlays({ file: config.files.remote, grant, memory, apiBase: config.spotify.api });
 
 // ── HTTP ─────────────────────────────────────────────────
@@ -120,7 +124,8 @@ const auth = createAuth({ allowedUsers: config.allowedUsers, authEnabled: config
   meUrl: config.spotify.me, ttl: config.authTtl });
 const statics = createStatic({ webDir: config.webDir, webBase: config.webBase, configFile: config.files.config, cspReportOnly: config.cspReportOnly });
 const router = createRouter();
-registerDataRoutes(router, { config, files, albumCache, trackCache });
+registerDataRoutes(router, { config, files, albumCache, trackCache, festivals });
+registerFestivalRoutes(router, { festivals });
 registerPlaylistRoutes(router, { config, files, grant, jobs, memory, schedule, remotePlays, clearUserExtras });
 
 const server = http.createServer(async (req, res) => {
@@ -173,7 +178,7 @@ server.listen(config.port, '0.0.0.0', () => {
   const g = grant.status();
   console.log(g.connected ? `[Sync] Server-Zugang zu Spotify: verbunden (${g.user})` : '[Sync] Server-Zugang zu Spotify: nicht verbunden (Playlist für unterwegs läuft dann im Browser)');
   jobs.resume(); // angefangene Playlist nach Neustart/Update fortsetzen
-  if (!config.testHooks) { schedule.start(); remotePlays.start(); } // Wochenmix + Unterwegs gehört (v2.0.0)
+  if (!config.testHooks) { schedule.start(); remotePlays.start(); festivals.start(); } // Wochenmix + Unterwegs gehört (v2.0.0), Festival-Listen (v2.3.0)
 });
 
 // Letzte Sicherung: ein unerwarteter Fehler in einem Request beendet nicht den ganzen Server
@@ -181,7 +186,7 @@ process.on('unhandledRejection', err => console.error('[Sync] Unerwarteter Fehle
 
 function shutdown() {
   console.log('[Sync] Stopping...');
-  jobs.stop(); schedule.stop(); remotePlays.stop();
+  jobs.stop(); schedule.stop(); remotePlays.stop(); festivals.stop();
   albumCache.flush();
   trackCache.flush();
   server.close(() => process.exit(0));

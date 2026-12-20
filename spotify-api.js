@@ -628,6 +628,7 @@ export const SpotifyAPI = (() => {
   async function getArtistAlbums(id, limit=10, offset=0) {
     return (await _fetch(`/artists/${_sid(id)}/albums?include_groups=album,single&limit=${limit}&offset=${offset}`))?.items || [];
   }
+  async function getArtist(id) { return _fetch(`/artists/${_sid(id)}`); } // Bild für Festival-Listen (v2.3.0)
   async function searchArtists(q, limit=8) {
     if (!q.trim()) return [];
     return (await _fetch(`/search?${new URLSearchParams({q, type:'artist', limit})}`))?.artists?.items || [];
@@ -928,7 +929,7 @@ export const SpotifyAPI = (() => {
 
   return {
     init, startLogin, handleCallback, logout, isLoggedIn, getToken,
-    getMe, searchArtists, getArtistAlbums,
+    getMe, getArtist, searchArtists, getArtistAlbums,
     getDevices, playTrack, setVolume, seek, transferPlayback, setRepeat,
     getRandomTrack, getArtistAlbumsFull, getRandomTrackFromAlbum,
     getAlbumTracks, getArtistTrackStatus, createPlaylist,
