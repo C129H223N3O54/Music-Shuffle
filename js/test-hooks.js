@@ -19,10 +19,11 @@ import * as playlist from './playlist.js';
 import * as playlistUi from './playlist-ui.js';
 import * as ui from './ui.js';
 import * as changelog from './changelog.js';
+import * as festival from './festival.js';
 
 export function exposeForTests(extra = {}) {
   if (!window.__MS_TEST__) return;
-  for (const ns of [i18n, spotifyApi, core, sync, player, shuffle, queue, lists, playlist, playlistUi, ui, changelog, extra]) {
+  for (const ns of [i18n, spotifyApi, core, sync, player, shuffle, queue, lists, playlist, playlistUi, ui, changelog, festival, extra]) {
     for (const name of Object.keys(ns)) {
       Object.defineProperty(window, name, {
         configurable: true,

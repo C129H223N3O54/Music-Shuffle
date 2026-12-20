@@ -2,7 +2,7 @@
 
 > Shuffle through your favorite Spotify artists and genres — no algorithm, just your picks.
 
-[![Version](https://img.shields.io/badge/version-2.2.1-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.3.0-blue.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Vanilla JS](https://img.shields.io/badge/Built%20with-Vanilla%20JS-yellow)
 ![Spotify API](https://img.shields.io/badge/Spotify-Web%20API%20%2B%20SDK-1DB954)
@@ -41,6 +41,7 @@
 - **Combo lists** — mix artists, albums and genres in one list
 - **Duplicate** and **merge** lists
 - **Playlist to go** — turns a list into a Spotify playlist of 250 songs, mixed fairly like the shuffle (filters, blacklist, artist spacing, song lock); one playlist per list, overwritten next time. Can run entirely on the server (app may be closed, Spotify blocks are waited out, survives restarts)
+- **Festival lists** — a list from a festival line-up: Wacken Open Air is fetched automatically and updated daily by the sync server (new bands added, cancellations removed, reported in the app); any other festival by pasting the line-up as text
 - **Import / Export** lists as JSON
 - **Cross-device sync** via optional self-hosted sync server
 

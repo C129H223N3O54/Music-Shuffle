@@ -5,7 +5,7 @@
 
 const { isPlainObject, isSpotifyId, validLists, validPlays, validBlacklist } = require('../lib/validate');
 
-function registerDataRoutes(router, { config, files, albumCache, trackCache }) {
+function registerDataRoutes(router, { config, files, albumCache, trackCache, festivals }) {
   const { loadData, saveData, loadStats, saveStats, loadBlacklist, saveBlacklist, loadHistory, saveHistory } = files;
   const authMode = () => (config.authEnabled ? 'on' : config.allowOpen ? 'off' : 'missing');
 
@@ -35,6 +35,7 @@ function registerDataRoutes(router, { config, files, albumCache, trackCache }) {
   router.on('POST', '/api/lists', async ({ send, body }) => {
     const b = await body();
     if (!validLists(b.lists)) return send(400, { error: 'Invalid data — lists array required (id, name)' });
+    festivals?.applyToLists(b.lists); // Festival-Listen: neue Bands auch dann, wenn die App einen älteren Stand schickt (v2.3.0)
     const ok = saveData({ lists: b.lists });
     return send(ok ? 200 : 500, ok ? { success: true, count: b.lists.length } : { error: 'Speichern fehlgeschlagen' });
   });

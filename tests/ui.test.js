@@ -46,7 +46,8 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-ui-'));
 function startSync() {
   const F = n => path.join(DIR, n);
   const env = { ...process.env, PORT: String(SYNC_PORT),
-    ALLOWED_USERS: 'kampfmade', ALLOWED_ORIGINS: ORIGIN, SPOTIFY_ME_URL: `${ORIGIN}/fake-spotify/v1/me`, DATA_FILE: F('lists.json'), STATS_FILE: F('stats.json'), CACHE_FILE: F('cache.json'),
+    ALLOWED_USERS: 'kampfmade', ALLOWED_ORIGINS: ORIGIN, SPOTIFY_ME_URL: `${ORIGIN}/fake-spotify/v1/me`, DATA_FILE: F('lists.json'),
+    FESTIVAL_FILE: F('festivals.json'), FESTIVAL_WACKEN_URL: 'http://127.0.0.1:9/nie', // nie ins Internet STATS_FILE: F('stats.json'), CACHE_FILE: F('cache.json'),
     BLACKLIST_FILE: F('blacklist.json'), TRACKS_FILE: F('tracks.json'), HISTORY_FILE: F('track-history.json') };
   const p = spawn(process.execPath, [path.join(ROOT, 'sync-server', 'sync-server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   return new Promise((res, rej) => {
@@ -908,6 +909,97 @@ async function setupPage(context, { preloadAuth = true, testMode = true } = {}) 
         `Fokus im Dialog ${focus.map(f => f ? '✓' : '✗').join('')}, DELETE ${deleted}×, Markierung danach ${after.marker}, Meldungen ${JSON.stringify(msgs)}`);
     }
     await context.close();
+  }
+
+  // U47 Festival-Listen (v2.3.0): Wacken-Line-up als Liste, Bilder nachladen, entfernte Band merken,
+  //     neue Bands beim Öffnen melden (NEU), anderes Festival per eingefügtem Text mit unsicheren Treffern
+  {
+    const ctx4 = await browser.newContext({ serviceWorkers: 'block' });
+    const { page: p4, errors: e4, requests: r4 } = await setupPage(ctx4);
+    const fulfill = (route, status, data) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
+    const bands = [{ id: 'FB1', name: 'Band 1' }, { id: 'FB2', name: 'Band 2' }, { id: 'FB3', name: 'Band 3' }];
+    const fest = { source: 'wacken', name: 'Wacken Open Air', uid: 11, current: true, checkedAt: Date.now() - 3600e3, error: null, count: 3, withoutSpotify: 1, changedAt: null, changes: [] };
+    let serverLists = null, festivalsCalls = 0;
+    await p4.route(`${SYNC}/api/festival?**`, route => fulfill(route, 200, { ...fest, bands }));
+    await p4.route(`${SYNC}/api/festivals`, route => { festivalsCalls++; return fulfill(route, 200, { sources: [fest] }); });
+    await p4.route(`${SYNC}/api/lists`, route => {
+      if (route.request().method() === 'POST') { // wie der echte Server: Festival-Listen ans Line-up angleichen
+        serverLists = JSON.parse(route.request().postData()).lists.map(l => !l.festival || !fest.changedAt ? l : { ...l, artists: [...l.artists.filter(a => a.id !== 'FB3'),
+          ...(l.artists.some(a => a.id === 'FB4') ? [] : [{ id: 'FB4', name: 'Band 4', images: [], genres: [], uri: 'spotify:artist:FB4', addedAt: fest.changedAt }])] });
+        return fulfill(route, 200, { success: true });
+      }
+      return serverLists ? fulfill(route, 200, { lists: serverLists }) : route.continue();
+    });
+    await p4.route('https://api.spotify.com/v1/artists/FB*', route => {
+      const id = new URL(route.request().url()).pathname.split('/').pop();
+      return fulfill(route, 200, { id, name: id, images: [{ url: `https://i.scdn.co/image/${id}`, width: 320, height: 320 }], genres: ['heavy metal'] });
+    });
+    const SEARCH = { kreator: [{ id: 'KR1', name: 'Kreator' }], sodom: [{ id: 'SO1', name: 'Sodom' }, { id: 'SO2', name: 'Sodom' }],
+      'the unknown': [{ id: 'UN1', name: 'Unknown Mortal Orchestra' }] };
+    await p4.route('https://api.spotify.com/v1/search?**', route => {
+      const q = new URL(route.request().url()).searchParams.get('q').toLowerCase();
+      return fulfill(route, 200, { artists: { items: (SEARCH[q] || []).map(a => ({ ...a, uri: 'spotify:artist:' + a.id, images: [], genres: [] })) } });
+    });
+    await p4.goto(`${ORIGIN}/music-shuffle/`);
+    await p4.waitForSelector('#app:not(.hidden)', { timeout: 10000 });
+
+    // Neue Liste aus dem Wacken-Line-up
+    await p4.click('#new-list-btn');
+    await p4.selectOption('#new-list-source', 'wacken');
+    await p4.click('#confirm-new-list');
+    await p4.waitForFunction(() => getActiveList()?.festival, null, { timeout: 8000 }).catch(() => {});
+    const createdToast = await p4.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '));
+    await p4.waitForFunction(() => getActiveList()?.artists.every(a => a.images.length), null, { timeout: 8000 }).catch(() => {});
+    const created = await p4.evaluate(() => { const l = getActiveList(); return { name: l.name, ids: l.artists.map(a => a.id).join(), fest: l.festival,
+      imgs: l.artists.filter(a => a.images.length).length, info: document.getElementById('festival-info').textContent,
+      infoShown: !document.getElementById('festival-info').classList.contains('hidden'), modalHidden: document.getElementById('modal-new-list').classList.contains('hidden'),
+      seen: localStorage.getItem('as_festival_seen') }; });
+    created.toast = createdToast;
+    const year = new Date().getMonth() >= 7 ? new Date().getFullYear() + 1 : new Date().getFullYear();
+    check('U47a Neue Liste „Wacken Open Air": alle Bands mit Spotify-ID, Quelle + Ausgabe gemerkt, Bilder nachgeladen, Info-Zeile, Toast nennt Bands ohne Spotify',
+      created.name === `Wacken Open Air ${year}` && created.ids === 'FB1,FB2,FB3' && created.fest?.uid === 11 && created.fest.source === 'wacken' && created.imgs === 3
+        && created.infoShown && /täglich aktualisiert/.test(created.info) && created.modalHidden && /3 Bands angelegt \(1 ohne Spotify-Profil\)/.test(created.toast),
+      JSON.stringify(created));
+
+    // Band entfernen → gemerkt; neues Line-up beim Öffnen: Band 4 neu, Band 3 abgesagt
+    await p4.click('.artist-card-remove[data-id="FB2"]');
+    const removed = await p4.evaluate(() => getActiveList().festival.removed.join());
+    await p4.evaluate(() => LS.save());
+    await p4.evaluate(() => Sync.save());
+    const now = Date.now();
+    fest.changedAt = now; fest.checkedAt = now; fest.changes = [{ at: now, added: ['Band 4'], gone: ['Band 3'] }];
+    await p4.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+    await p4.evaluate(() => checkFestivalUpdates());
+    await p4.waitForSelector('.artist-card[data-artist-id="FB4"] .artist-card-new', { timeout: 5000 }).catch(() => {});
+    const upd = await p4.evaluate(() => ({ ids: getActiveList().artists.map(a => a.id).sort().join(), badge: document.querySelector('.artist-card[data-artist-id="FB4"] .artist-card-new')?.textContent,
+      oldBadge: !!document.querySelector('.artist-card[data-artist-id="FB1"] .artist-card-new'), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }));
+    await p4.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+    await p4.evaluate(() => checkFestivalUpdates());
+    const again = await p4.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '));
+    check('U47b Entfernte Band gemerkt; beim Öffnen: Toast mit neuen + abgesagten Bands, Liste vom Server, „NEU" an der neuen Band, nur einmal gemeldet',
+      removed === 'FB2' && upd.ids === 'FB1,FB4' && upd.badge === 'NEU' && !upd.oldBadge && /1 neue Bands — Band 4/.test(upd.toast) && /1 nicht mehr im Line-up — Band 3/.test(upd.toast) && again === '' && festivalsCalls >= 2,
+      `entfernt ${removed}, ${JSON.stringify(upd)}, zweiter Lauf „${again}", /api/festivals ${festivalsCalls}×`);
+
+    // Anderes Festival: Text einfügen
+    const parsed = await p4.evaluate(() => parseLineupText('Kreator (DE) • Sodom | KREATOR\n1. The Unknown\n\n  Heaven Shall Burn (DE/US), Band A - Band B'));
+    await p4.click('#new-list-btn');
+    await p4.fill('#new-list-name', 'Rockharz');
+    await p4.selectOption('#new-list-source', 'paste');
+    await p4.click('#confirm-new-list');
+    await p4.fill('#lineup-text', 'Kreator (DE)\nSodom\nThe Unknown\nGibtsNicht');
+    await p4.click('#lineup-search');
+    await p4.waitForSelector('#lineup-apply:not(.hidden)', { timeout: 8000 }).catch(() => {});
+    const rows = await p4.evaluate(() => [...document.querySelectorAll('#lineup-results .lineup-row')].map(r => `${r.querySelector('.lineup-found').textContent}:${r.querySelector('input').checked ? 'x' : '-'}${r.classList.contains('lineup-unsure') ? '?' : ''}`).join(' '));
+    const btn = await p4.textContent('#lineup-apply');
+    await p4.click('#lineup-apply');
+    const pasted = await p4.evaluate(() => { const l = getActiveList(); return { name: l.name, ids: l.artists.map(a => a.id).join(), fest: !!l.festival }; });
+    const searches = r4.filter(r => r.url.startsWith('https://api.spotify.com/v1/search')).length;
+    await ctx4.close();
+    check('U47c Line-up einfügen: Text zerlegt (Kürzel, Nummern, doppelte), sichere Treffer angehakt, unsichere/fehlende nicht, neue Liste nur mit den angehakten',
+      parsed.join('|') === 'Kreator|Sodom|The Unknown|Heaven Shall Burn|Band A|Band B'
+        && rows === 'Kreator:x Sodom:x Unknown Mortal Orchestra:-? GibtsNicht:-' && btn === '2 übernehmen'
+        && pasted.name === 'Rockharz' && pasted.ids === 'KR1,SO1' && !pasted.fest && searches === 4 && e4.length === 0,
+      `zerlegt ${parsed.join('|')}; Zeilen ${rows}; Knopf „${btn}"; Liste ${JSON.stringify(pasted)}; Suchen ${searches}; Fehler ${e4.join(' | ') || '—'}`);
   }
 
   // U46 ES-Module (v2.2.0): Ohne Testmodus legt die App nichts global ab — Zustand und Funktionen sind

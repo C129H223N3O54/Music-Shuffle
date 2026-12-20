@@ -7,6 +7,21 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 export const CHANGELOG = [
   {
+    version: '2.3.0',
+    date: '2026-12-20',
+    label: { de: 'Festival-Listen', en: 'Festival lists' },
+    added: {
+      de: ['Neue Liste aus einem Festival-Line-up: „Wacken Open Air" holt alle bisher bekannten Bands direkt von wacken.com (mit Spotify-Profil) — der Server schaut einmal am Tag nach neuen Bands und Absagen',
+           'Beim Öffnen meldet die App neue und abgesagte Bands; neue tragen zwei Wochen lang „NEU". Selbst entfernte Bands kommen nicht wieder, eigene Artists bleiben',
+           'Andere Festivals: Line-up als Text einfügen (Komma, Zeilen, • oder |) — die App sucht jede Band bei Spotify, unsichere Treffer musst du selbst anhaken. Auch für bestehende Listen: Optionen → „Bands aus Text hinzufügen"',
+           'Optionen → „Line-up jetzt prüfen" für Festival-Listen; Wochenmix und Playlist für unterwegs bekommen neue Bands automatisch mit'],
+      en: ['New list from a festival line-up: "Wacken Open Air" fetches all bands announced so far straight from wacken.com (with Spotify profile) — the server checks once a day for new bands and cancellations',
+           'When opening, the app reports new and cancelled bands; new ones show "NEW" for two weeks. Bands you removed stay removed, your own artists stay',
+           'Other festivals: paste the line-up as text (commas, lines, • or |) — the app looks up each band on Spotify, uncertain matches are left for you to tick. Also for existing lists: Options → "Add bands from text"',
+           'Options → "Check line-up now" for festival lists; weekly mix and on-the-go playlist pick up new bands automatically'],
+    },
+  },
+  {
     version: '2.2.1',
     date: '2026-12-19',
     label: { de: 'Neue Adresse, Update-Skript', en: 'New address, update script' },

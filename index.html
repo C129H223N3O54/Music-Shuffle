@@ -132,6 +132,8 @@
             <button id="duplicate-list-btn" class="list-dropdown-item" data-i18n="list_duplicate">📋 Duplizieren</button>
             <button id="merge-list-btn" class="list-dropdown-item" data-i18n="list_merge">🔀 Liste einmischen</button>
             <button id="list-playlist-btn" class="list-dropdown-item" data-i18n="list_playlist">🎵 Playlist für unterwegs</button>
+            <button id="festival-refresh-btn" class="list-dropdown-item hidden" data-i18n="list_festival_refresh">🎪 Line-up jetzt prüfen</button>
+            <button id="lineup-paste-btn" class="list-dropdown-item" data-i18n="list_lineup_paste">🎪 Bands aus Text hinzufügen</button>
             <button id="export-lists-btn" class="list-dropdown-item" data-i18n="list_export">📤 Exportieren</button>
             <button id="import-lists-btn" class="list-dropdown-item" data-i18n="list_import">📥 Importieren</button>
             <hr class="menu-sep"/>
@@ -252,6 +254,8 @@
         </div>
         </div>
 
+        <!-- Festival-Liste: Quelle + Stand (v2.3.0) -->
+        <div id="festival-info" class="festival-info hidden"></div>
         <!-- Artists grid -->
         <div id="artist-section-header" class="section-divider">
           <span id="artist-section-label">🎤 Künstler <span id="artist-count"></span></span>
@@ -538,6 +542,13 @@
     <div class="modal">
       <h3 data-i18n="list_new_title">Neue Liste erstellen</h3>
       <input type="text" id="new-list-name" placeholder="z.B. Metal Abend, Gym Rotation…" class="modal-input" />
+      <label class="modal-sub fest-label" for="new-list-source" data-i18n="list_src_label">Inhalt</label>
+      <select id="new-list-source" class="modal-input">
+        <option value="empty" data-i18n="list_src_empty">Leer – Artists selbst hinzufügen</option>
+        <option value="wacken" data-i18n="list_src_wacken">🎪 Wacken Open Air – Line-up (täglich aktualisiert)</option>
+        <option value="paste" data-i18n="list_src_paste">🎪 Anderes Festival – Line-up einfügen</option>
+      </select>
+      <p id="new-list-status" class="lp-status fest-status hidden"></p>
       <div class="modal-btns">
         <button class="btn-secondary" id="cancel-new-list" data-i18n="btn_cancel">Abbrechen</button>
         <button class="btn-primary" id="confirm-new-list" data-i18n="btn_create">Erstellen</button>
@@ -639,6 +650,22 @@
       <div id="artist-stats-songs" class="stats-bars"></div>
       <div class="modal-btns artist-stats-btns">
         <button class="btn-secondary" id="close-artist-stats" data-i18n="artist_stats_close">Schließen</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Festival-Line-up einfügen (v2.3.0) -->
+  <div id="modal-lineup" class="modal-overlay hidden">
+    <div class="modal modal-wide">
+      <h3 data-i18n="lineup_title">🎪 Line-up einfügen</h3>
+      <p class="modal-sub" id="lineup-sub" data-i18n="lineup_sub">Bandnamen aus der Ankündigung oder von der Festival-Seite einfügen – eine pro Zeile oder mit Komma, • oder | getrennt.</p>
+      <textarea id="lineup-text" class="modal-input lineup-text" rows="8"></textarea>
+      <p id="lineup-status" class="lp-status fest-status hidden"></p>
+      <div id="lineup-results" class="lineup-results hidden"></div>
+      <div class="modal-btns">
+        <button class="btn-secondary" id="lineup-cancel" data-i18n="btn_cancel">Abbrechen</button>
+        <button class="btn-primary" id="lineup-search" data-i18n="lineup_search">Bands suchen</button>
+        <button class="btn-primary hidden" id="lineup-apply">Übernehmen</button>
       </div>
     </div>
   </div>

@@ -1993,3 +1993,20 @@ a.sp-text-link.sp-has-link:hover { text-decoration: underline; text-underline-of
 #changelog-content .cl-removed { color: var(--text3); }
 #changelog-content .cl-sep { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
 .no-embed { padding: 2rem; font-family: Verdana, sans-serif; }
+
+/* Festival-Listen (v2.3.0) */
+.fest-label { display: block; margin-bottom: 6px; }
+.fest-status { margin: -10px 0 16px; }
+.lineup-text { resize: vertical; min-height: 120px; font-size: 0.85rem; }
+.lineup-results { max-height: 45vh; overflow-y: auto; margin: -8px 0 16px; border: 1px solid var(--border); border-radius: var(--radius); }
+.lineup-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--border); font-size: 0.85rem; }
+.lineup-row:last-child { border-bottom: none; }
+.lineup-row img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: none; }
+.lineup-row .lineup-names { flex: 1; min-width: 0; }
+.lineup-row .lineup-found { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lineup-row .lineup-input { color: var(--text2); font-size: 0.75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lineup-row.lineup-unsure .lineup-input { color: var(--warning, #e0a030); }
+.lineup-row.lineup-none { opacity: 0.6; }
+.festival-info { color: var(--text2); font-size: 0.8rem; margin: 4px 0 10px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.festival-info .fest-err { color: var(--danger); }
+.artist-card-new { position: absolute; top: 4px; left: 4px; background: var(--accent); color: var(--bg); font-size: 0.65rem; font-weight: 700; padding: 2px 6px; border-radius: 500px; letter-spacing: 0.03em; }

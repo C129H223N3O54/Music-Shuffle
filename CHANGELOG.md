@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.3.0] — 2026-12-20 — Festival lists
+
+### Added
+- **Festival lists.** "New list" has a *Content* choice:
+  - **Wacken Open Air** — the sync server reads `wacken.com/fileadmin/Json/bandlist-concert.json` (the file behind the official band filter). It contains the Spotify artist ID of each band, so no name matching and no Spotify quota is needed; bands without a Spotify profile are counted and reported. The list remembers source and festival edition (`festival: { source, uid, removed }`).
+  - **Paste line-up** for any other festival — split by lines, commas, `•`, `|` (country codes like `(DE)` and numbering removed), each name searched on Spotify; exact single matches are ticked, uncertain or missing ones are not.
+- **Daily update** (`sync-server/festival-lineup.js`, `data/festivals.json`): at most once a day, only for sources a list uses. New bands are added to the list on the server (so the weekly mix uses them), cancelled ones removed; bands the user removed stay removed, own artists stay. `POST /api/lists` applies the same rules, so an older state from the app cannot drop new bands. A new festival edition (new ID in the file, or more than half of the line-up replaced under the same ID) gets its own line-up; the old list stays as it is.
+- On opening, the app shows new and cancelled bands as a toast; new bands carry a "NEW" badge for 14 days. Artist images are loaded one by one in the background (`GET /artists/{id}`, at most 200 per run, stops on a Spotify block).
+- API: `GET /api/festivals`, `GET /api/festival?source=wacken[&uid=]`, `POST /api/festival/refresh?source=wacken` (at most every 10 min).
+- Tests: `tests/festival.test.js` (F1–F10), UI `U47a–c`.
+
+---
+
 ## [2.2.1] — 2026-12-19 — New address, update script
 
 ### Changed

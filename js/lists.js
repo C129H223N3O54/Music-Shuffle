@@ -8,6 +8,7 @@ import { I18N } from '../i18n.js';
 import { SpotifyAPI } from '../spotify-api.js';
 import { ARTIST_FALLBACK_IMG, LS, State, defaultFilters, escHtml, normalizeList } from './core.js';
 import { fillQueue, renderQueue } from './queue.js';
+import { forgetFestivalRemoval, isNewFestivalArtist, rememberFestivalRemoval, renderFestivalInfo } from './festival.js';
 import { safeUrl, showToast, spotifyLink } from './ui.js';
 
 
@@ -36,6 +37,7 @@ export function renderLists() {
       ? `${active.name} (${count})`
       : I18N.t('list_none');
   }
+  renderFestivalInfo();
 }
 
 export function createList(name) {
@@ -117,6 +119,7 @@ export function renderArtistGrid() {
         <img class="artist-card-img" src="${safeUrl(img) || ARTIST_FALLBACK_IMG}" alt="${escHtml(artist.name)}" />
         <div class="artist-card-name">${escHtml(artist.name)}</div>
         ${genre ? `<div class="artist-card-genre">${escHtml(genre)}</div>` : ''}
+        ${isNewFestivalArtist(artist) ? `<span class="artist-card-new">${escHtml(I18N.t('fest_badge_new'))}</span>` : ''}
         <button class="artist-card-remove"   data-id="${escHtml(artist.id)}" title="${escHtml(I18N.t('msg_remove'))}">✕</button>
         <button class="artist-card-favorite ${artist.favorite ? 'active' : ''}" data-id="${escHtml(artist.id)}" title="${escHtml(I18N.t('msg_favorite'))}">⭐</button>
         ${spotifyLink('artist', artist.id, 'card-sp')}
@@ -133,6 +136,7 @@ function addArtistToList(artist) {
     showToast(`${artist.name} ${I18N.t('toast_artist_exists')}`, 'info'); return;
   }
   list.artists.push({ id: artist.id, name: artist.name, images: artist.images || [], genres: artist.genres || [], uri: artist.uri });
+  forgetFestivalRemoval(list, artist.id);
   LS.save(); renderArtistGrid(); renderLists();
   showToast(`${artist.name} ${I18N.t('toast_artist_added')}`, 'success');
 }
@@ -150,6 +154,7 @@ export function removeArtistFromList(artistId) {
   const list = getActiveList();
   if (!list) return;
   list.artists = list.artists.filter(a => a.id !== artistId);
+  rememberFestivalRemoval(list, artistId);
   LS.save(); renderArtistGrid(); renderLists();
 }
 

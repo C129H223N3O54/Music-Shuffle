@@ -112,6 +112,7 @@ import {
   updateLangBtn,
   updateSyncStatus,
 } from './js/ui.js';
+import { checkFestivalUpdates, createFestivalList, openLineupModal, refreshActiveFestival, setupFestivalUI } from './js/festival.js';
 import { exposeForTests } from './js/test-hooks.js';
 
 exposeForTests({ showLoginScreen, bootApp });
@@ -177,7 +178,7 @@ async function bootApp() {
   // Neue Version auf dem Server? Beim Start, alle 30 min und wenn der Tab wieder sichtbar wird
   checkForUpdate();
   setInterval(checkForUpdate, 30 * 60000);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { checkForUpdate(); if (State.lists && typeof importRemotePlays === 'function') importRemotePlays().catch(() => {}); } });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { checkForUpdate(); if (State.lists && typeof importRemotePlays === 'function') importRemotePlays().catch(() => {}); if (State.lists) checkFestivalUpdates().catch(() => {}); } });
 
   const synced = await Sync.load();
   if (synced) console.log('[Sync] Synced');
@@ -211,6 +212,8 @@ async function bootApp() {
   updateNotificationBtn();
   initListPlaylist(); // läuft/lief auf dem Server eine Playlist für unterwegs?
   importRemotePlays(); // unterwegs Gehörtes übernehmen (v2.0.0)
+  setupFestivalUI();
+  checkFestivalUpdates().catch(() => {}); // neue Bands in Festival-Listen (v2.3.0)
 
 }
 
@@ -334,8 +337,25 @@ function bindAllEvents() {
 
   // New list
   const newListModal = document.getElementById('modal-new-list');
-  document.getElementById('new-list-btn').addEventListener('click', () => { document.getElementById('new-list-name').value = ''; newListModal.classList.remove('hidden'); setTimeout(() => document.getElementById('new-list-name').focus(), 50); });
-  document.getElementById('confirm-new-list').addEventListener('click', () => { createList(document.getElementById('new-list-name').value); newListModal.classList.add('hidden'); });
+  const newListSource = document.getElementById('new-list-source');
+  const newListStatus = document.getElementById('new-list-status');
+  document.getElementById('new-list-btn').addEventListener('click', () => {
+    document.getElementById('new-list-name').value = ''; newListSource.value = 'empty'; newListStatus.classList.add('hidden');
+    newListModal.classList.remove('hidden'); setTimeout(() => document.getElementById('new-list-name').focus(), 50);
+  });
+  // Festival-Listen (v2.3.0): Wacken über den Server, andere per eingefügtem Line-up
+  document.getElementById('confirm-new-list').addEventListener('click', async () => {
+    const name = document.getElementById('new-list-name').value;
+    const btn = document.getElementById('confirm-new-list');
+    if (newListSource.value === 'paste') { newListModal.classList.add('hidden'); openLineupModal({ newName: name }); return; }
+    if (newListSource.value !== 'empty') {
+      btn.disabled = true;
+      try { if (await createFestivalList(newListSource.value, name, newListStatus)) newListModal.classList.add('hidden'); }
+      finally { btn.disabled = false; }
+      return;
+    }
+    createList(name); newListModal.classList.add('hidden');
+  });
   document.getElementById('cancel-new-list').addEventListener('click', () => newListModal.classList.add('hidden'));
   document.getElementById('new-list-name').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('confirm-new-list').click(); if (e.key === 'Escape') document.getElementById('cancel-new-list').click(); });
 
@@ -379,6 +399,8 @@ function bindAllEvents() {
   document.getElementById('duplicate-list-btn')?.addEventListener('click', () => { closeSheet(); duplicateActiveList(); });
   document.getElementById('merge-list-btn')?.addEventListener('click', () => { closeSheet(); showMergeModal(); });
   document.getElementById('list-playlist-btn')?.addEventListener('click', () => { closeSheet(); openListPlaylistDialog(); });
+  document.getElementById('festival-refresh-btn')?.addEventListener('click', () => { closeSheet(); refreshActiveFestival().catch(() => {}); });
+  document.getElementById('lineup-paste-btn')?.addEventListener('click', () => { closeSheet(); const l = getActiveList(); openLineupModal(l ? { listId: l.id } : { newName: '' }); });
   document.getElementById('lp-start')?.addEventListener('click', startListPlaylist);
   document.getElementById('lp-local')?.addEventListener('click', startListPlaylistLocal);
   document.querySelectorAll('input[name="lp-target"]').forEach(r => r.addEventListener('change', () => { if (r.checked) setListPlaylistTarget(r.value); }));
