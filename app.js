@@ -329,11 +329,7 @@ function bindAllEvents() {
   });
 
   // List select
-  document.getElementById('list-select').addEventListener('change', e => {
-    State.activeListId = e.target.value;
-    renderArtistGrid(); renderAlbumGrid(); updateFiltersUI();
-    localStorage.setItem('as_active_list', State.activeListId);
-  });
+  document.getElementById('list-select').addEventListener('change', e => switchActiveList(e.target.value));
 
   // New list
   const newListModal = document.getElementById('modal-new-list');
@@ -593,7 +589,7 @@ function bindAllEvents() {
 
   // History / Queue
   document.getElementById('clear-history-btn').addEventListener('click', () => { State.history = []; State.historyIds.clear(); renderHistory(); });
-  document.getElementById('regenerate-queue-btn').addEventListener('click', () => { State.queue = []; fillQueue(); });
+  document.getElementById('regenerate-queue-btn').addEventListener('click', () => { State.queue = []; State.queueListId = State.activeListId; fillQueue(); });
 
   // Stats reset
   document.getElementById('reset-stats-btn').addEventListener('click', () => {

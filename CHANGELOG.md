@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.3.1] — 2026-12-21 — Switching lists
+
+### Fixed
+- **Songs from the previous list after switching lists.** The two preloaded queue tracks belonged to the old list and were still played next. The queue now remembers its list (`State.queueListId`); switching lists, shuffling or skipping discards a queue from another list, and a queue fill still running for the old list drops its results. Test `U48`.
+
+---
+
 ## [2.3.0] — 2026-12-20 — Festival lists
 
 ### Added

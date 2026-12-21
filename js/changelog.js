@@ -7,6 +7,15 @@
 // ── CHANGELOG ─────────────────────────────────────────────────────────────────
 export const CHANGELOG = [
   {
+    version: '2.3.1',
+    date: '2026-12-21',
+    label: { de: 'Listenwechsel', en: 'Switching lists' },
+    fixed: {
+      de: ['Nach dem Wechsel zu einer anderen Liste liefen noch die zwei vorgeladenen Songs der vorherigen Liste — jetzt wird die Warteschlange beim Wechsel verworfen, auch wenn sie gerade noch gefüllt wird'],
+      en: ['After switching to another list, the two preloaded songs of the previous list still played — the queue is now discarded on a switch, even while it is still being filled'],
+    },
+  },
+  {
     version: '2.3.0',
     date: '2026-12-20',
     label: { de: 'Festival-Listen', en: 'Festival lists' },
