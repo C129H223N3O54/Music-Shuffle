@@ -7,7 +7,7 @@
 import { I18N } from '../i18n.js';
 import { SpotifyAPI } from '../spotify-api.js';
 import { ARTIST_FALLBACK_IMG, LS, State, defaultFilters, escHtml, normalizeList } from './core.js';
-import { fillQueue, renderQueue } from './queue.js';
+import { fillQueue, renderQueue, resetQueueForActiveList } from './queue.js';
 import { forgetFestivalRemoval, isNewFestivalArtist, rememberFestivalRemoval, renderFestivalInfo } from './festival.js';
 import { safeUrl, showToast, spotifyLink } from './ui.js';
 
@@ -670,5 +670,6 @@ export function switchActiveList(id) {
   const sel = document.getElementById('list-select');
   if (sel) sel.value = id;
   localStorage.setItem('as_active_list', id);
+  resetQueueForActiveList();
   renderLists(); renderArtistGrid(); renderAlbumGrid(); renderGenreTags(); updateFiltersUI();
 }

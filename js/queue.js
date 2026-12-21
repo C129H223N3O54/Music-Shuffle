@@ -20,6 +20,7 @@ import { showLoginScreen } from '../app.js';
 export async function doShuffle() {
   const list = getActiveList();
   if (!list || !_buildPool(list).length) { showToast(I18N.t('toast_no_artists'), 'error'); return; }
+  resetQueueForActiveList();
 
   animateDice();
   State.stats.shuffles++;
@@ -75,9 +76,18 @@ export async function playTrack(track) {
   }
 }
 
+// Vorgeladene Titel gehören zu einer Liste. Nach einem Listenwechsel sind sie ungültig (v2.3.1).
+export function resetQueueForActiveList() {
+  if (State.queueListId === State.activeListId) return;
+  State.queue = [];
+  State.queueListId = State.activeListId;
+  renderQueue();
+}
+
 export async function fillQueue() {
   const list = getActiveList();
   if (!list || !_buildPool(list).some(p => p.type !== 'genre')) return;
+  resetQueueForActiveList();
 
   const needed = 2 - State.queue.length;
   for (let i = 0; i < needed; i++) {
@@ -86,6 +96,7 @@ export async function fillQueue() {
       const source = chooseSource(list, { forQueue: true });
       if (source) ({ track } = await fetchTrackFor(source, list));
     } catch {}
+    if (State.activeListId !== list.id) return; // Liste inzwischen gewechselt → Titel verwerfen
     if (track && !State.queue.find(q => q.id === track.id)) {
       State.queue.push(track);
       // WICHTIG: Track sofort provisorisch in die Sperre eintragen, damit der nächste
@@ -99,6 +110,7 @@ export async function fillQueue() {
 }
 
 export async function playNextFromQueue() {
+  resetQueueForActiveList();
   if (State.queue.length) {
     const track = State.queue.shift();
     renderQueue();

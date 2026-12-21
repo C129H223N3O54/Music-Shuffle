@@ -539,6 +539,31 @@ async function setupPage(context, { preloadAuth = true, testMode = true } = {}) 
   check('U23 Neuere Server-Version → Button „v99.0.0 laden ↻“, ältere/gleiche → kein Button', !upd.hidden && upd.text === 'v99.0.0 laden ↻' && same,
     `${JSON.stringify(upd)}, bei älterer Version versteckt: ${same}`);
 
+  // U48 Listenwechsel (v2.3.1): vorgeladene Titel der alten Liste werden verworfen — auch eine Queue, die
+  //     gerade noch gefüllt wird; der nächste Titel kommt aus der neuen Liste
+  {
+    await page.evaluate(() => {
+      State.lists.push({ id: 'l2', name: 'Nur Hiraes', artists: [{ id: 'A2', name: 'Hiraes', images: [], genres: [] }], albums: [], genres: [], filters: { noRepeat: false } });
+      renderLists(); switchActiveList('l1');
+      State.queue = []; State.queueListId = 'l1';
+      State.artistTrackHistory = {};
+    });
+    await page.evaluate(() => { fillQueue(); }); // läuft im Hintergrund weiter
+    await page.evaluate(() => { const s = document.getElementById('list-select'); s.value = 'l2'; s.dispatchEvent(new Event('change')); });
+    await page.waitForTimeout(2500);
+    const afterSwitch = await page.evaluate(() => ({ q: State.queue.map(t => t.artistId), qid: State.queueListId }));
+    // alte Queue liegt noch vor (z.B. aus einem anderen Weg) → nächster Titel trotzdem aus der neuen Liste
+    await page.evaluate(() => { switchActiveList('l1'); State.queue = [{ id: 'A1T0', name: 'ROBSE Song 0', uri: 'spotify:track:A1T0', artistId: 'A1', duration_ms: 200000 }]; State.queueListId = 'l1'; State.activeListId = 'l2'; });
+    const playReq = page.waitForRequest(r => r.url().includes('/me/player/play'), { timeout: 8000 }).catch(() => null);
+    await page.evaluate(() => playNextFromQueue());
+    const pr = await playReq;
+    const uri = pr ? JSON.parse(pr.postData() || '{}').uris?.[0] : null;
+    await page.evaluate(() => { switchActiveList('l1'); State.lists = State.lists.filter(l => l.id !== 'l2'); renderLists(); State.queue = []; });
+    check('U48 Listenwechsel: Queue der alten Liste verworfen (auch während sie sich füllt), nächster Titel aus der neuen Liste',
+      afterSwitch.q.every(a => a === 'A2') && afterSwitch.qid === 'l2' && /^spotify:track:A2/.test(uri || ''),
+      `Queue nach Wechsel ${JSON.stringify(afterSwitch)}, gespielt ${uri}`);
+  }
+
   // Changelog-Dialog
   errors.length = 0;
   const cl = await page.evaluate(() => { showChangelog(); const c = document.getElementById('changelog-content').textContent; document.getElementById('modal-changelog').classList.add('hidden'); return { top: c.includes('v' + APP_VERSION), removed: c.includes('Entfernt') }; });

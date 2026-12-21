@@ -8,7 +8,7 @@ import { Sync } from './sync.js';
 
 
 // ── VERSION ───────────────────────────────────────────────────────────────────
-export const APP_VERSION = '2.3.0';
+export const APP_VERSION = '2.3.1';
 
 // ── STATE ─────────────────────────────────────────────────────────────────────
 export const State = {
@@ -24,6 +24,7 @@ export const State = {
   position: 0,
   duration: 0,
   queue: [],
+  queueListId: null, // Liste, aus der die vorgeladenen Titel stammen (v2.3.1)
   history: [],
   historyIds: new Set(),
   blacklist: [],
